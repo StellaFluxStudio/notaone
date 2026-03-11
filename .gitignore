@@ -1,0 +1,27 @@
+# Rust
+target/
+Cargo.lock
+
+# Node
+node_modules/
+.next/
+out/
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.local
