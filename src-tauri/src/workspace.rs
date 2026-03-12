@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use crate::state::AppState;
 use crate::database::Database;
+use crate::skills::ensure_default_skills;
 
 // ── Path helpers ──────────────────────────────────────────────────────────────
 
@@ -115,6 +116,7 @@ pub fn set_workspace_directory(
         .map_err(|e| format!("创建数据目录失败: {}", e))?;
     fs::create_dir_all(skills_dir(&workspace_path))
         .map_err(|e| format!("创建 skills 目录失败: {}", e))?;
+    ensure_default_skills(&workspace_path);
 
     let new_db = Database::new(db_path_for_workspace(&workspace_path))
         .map_err(|e| e.to_string())?;

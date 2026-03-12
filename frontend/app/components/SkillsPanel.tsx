@@ -3,6 +3,14 @@ import { Plus, Trash2, Wrench } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { SkillItem, WorkspaceConfig } from '../types'
 
+const TOOL_OPTIONS = [
+  'todo_create',
+  'todo_list',
+  'todo_update_status',
+  'todo_update',
+  'todo_delete',
+]
+
 export function SkillsPanel() {
   const [skillsDir, setSkillsDir] = useState('')
   const [skills, setSkills] = useState<SkillItem[]>([])
@@ -10,6 +18,7 @@ export function SkillsPanel() {
   const [description, setDescription] = useState('')
   const [content, setContent] = useState('')
   const [disableModelInvocation, setDisableModelInvocation] = useState(false)
+  const [tools, setTools] = useState<string[]>(['todo_list'])
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -36,13 +45,14 @@ export function SkillsPanel() {
       return
     }
     setLoading(true)
-    setMessage('')
+      setMessage('')
     try {
-      await invoke('save_skill', { name, description, content, disableModelInvocation })
+      await invoke('save_skill', { name, description, content, disableModelInvocation, tools })
       setName('')
       setDescription('')
       setContent('')
       setDisableModelInvocation(false)
+      setTools(['todo_list'])
       setMessage('保存成功')
       await loadData()
     } catch (error) {
@@ -97,6 +107,34 @@ export function SkillsPanel() {
           placeholder="Skill 的指令正文（会作为 system prompt 注入 AI）"
           className="w-full px-4 py-3 bg-[#F9F9FB] border border-[#E8E8ED] rounded-xl focus:outline-none focus:ring-2 focus:ring-black/10 resize-none font-mono text-sm"
         />
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wider text-[#86868B] mb-2">可调用工具</p>
+          <div className="flex flex-wrap gap-2">
+            {TOOL_OPTIONS.map(tool => {
+              const active = tools.includes(tool)
+              return (
+                <button
+                  key={tool}
+                  type="button"
+                  onClick={() => {
+                    setTools(prev =>
+                      prev.includes(tool)
+                        ? prev.filter(t => t !== tool)
+                        : [...prev, tool]
+                    )
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs border transition-colors ${
+                    active
+                      ? 'bg-black text-white border-black'
+                      : 'bg-white text-[#86868B] border-[#E8E8ED] hover:text-black'
+                  }`}
+                >
+                  {tool}
+                </button>
+              )
+            })}
+          </div>
+        </div>
         <label className="flex items-center gap-2 text-sm text-[#86868B]">
           <input
             type="checkbox"
@@ -133,6 +171,9 @@ export function SkillsPanel() {
             <div>
               <h3 className="text-base font-medium">{skill.name}</h3>
               <p className="text-sm text-[#86868B] mt-1">{skill.description || '无描述'}</p>
+              {skill.tools && skill.tools.length > 0 && (
+                <p className="text-xs text-[#86868B] mt-1">tools: {skill.tools.join(', ')}</p>
+              )}
               <p className="text-xs text-[#86868B] mt-2 font-mono">{skill.file_path}</p>
             </div>
             <button

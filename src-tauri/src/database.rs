@@ -35,8 +35,9 @@ pub struct TodoItem {
     pub id: String,
     pub title: String,
     pub description: Option<String>,
-    pub status: String, // pending, in_progress, completed, cancelled
-    pub priority: String, // low, medium, high
+    pub status: String,    // pending | in_progress | completed | cancelled
+    pub priority: String,  // low | medium | high
+    pub scope: String,     // short_term | long_term
     pub due_date: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -100,12 +101,19 @@ impl Database {
                 description TEXT,
                 status TEXT NOT NULL DEFAULT 'pending',
                 priority TEXT NOT NULL DEFAULT 'medium',
+                scope TEXT NOT NULL DEFAULT 'short_term',
                 due_date TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )",
             [],
         )?;
+
+        // Migrate: add scope column if it doesn't exist (for existing DBs)
+        let _ = conn.execute(
+            "ALTER TABLE todos ADD COLUMN scope TEXT NOT NULL DEFAULT 'short_term'",
+            [],
+        );
 
         Ok(())
     }
@@ -235,13 +243,22 @@ impl Database {
         Ok(messages)
     }
 
-    pub fn create_todo(&self, id: &str, title: &str, description: Option<&str>, priority: &str, due_date: Option<&str>) -> Result<TodoItem> {
+    pub fn create_todo(
+        &self,
+        id: &str,
+        title: &str,
+        description: Option<&str>,
+        priority: &str,
+        scope: &str,
+        due_date: Option<&str>,
+    ) -> Result<TodoItem> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
         conn.execute(
-            "INSERT INTO todos (id, title, description, status, priority, due_date, created_at, updated_at) VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7)",
-            rusqlite::params![id, title, description, priority, due_date, &now, &now],
+            "INSERT INTO todos (id, title, description, status, priority, scope, due_date, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7, ?8)",
+            rusqlite::params![id, title, description, priority, scope, due_date, &now, &now],
         )?;
 
         Ok(TodoItem {
@@ -250,35 +267,63 @@ impl Database {
             description: description.map(|s| s.to_string()),
             status: "pending".to_string(),
             priority: priority.to_string(),
+            scope: scope.to_string(),
             due_date: due_date.map(|s| s.to_string()),
             created_at: now.clone(),
             updated_at: now,
         })
     }
 
-    pub fn list_todos(&self, status_filter: Option<&str>) -> Result<Vec<TodoItem>> {
+    pub fn list_todos(
+        &self,
+        status_filter: Option<&str>,
+        scope_filter: Option<&str>,
+    ) -> Result<Vec<TodoItem>> {
         let conn = self.conn.lock().unwrap();
-        
-        let (query, params): (String, Vec<String>) = if let Some(status) = status_filter {
-            ("SELECT id, title, description, status, priority, due_date, created_at, updated_at FROM todos WHERE status = ?1 ORDER BY priority DESC, created_at DESC".to_string(), vec![status.to_string()])
+
+        // Build dynamic WHERE clauses
+        let mut conditions: Vec<String> = Vec::new();
+        let mut params: Vec<String> = Vec::new();
+
+        if let Some(status) = status_filter {
+            params.push(status.to_string());
+            conditions.push(format!("status = ?{}", params.len()));
+        }
+        if let Some(scope) = scope_filter {
+            params.push(scope.to_string());
+            conditions.push(format!("scope = ?{}", params.len()));
+        }
+
+        let where_clause = if conditions.is_empty() {
+            String::new()
         } else {
-            ("SELECT id, title, description, status, priority, due_date, created_at, updated_at FROM todos ORDER BY priority DESC, created_at DESC".to_string(), vec![])
+            format!("WHERE {}", conditions.join(" AND "))
         };
 
+        let query = format!(
+            "SELECT id, title, description, status, priority, scope, due_date, created_at, updated_at \
+             FROM todos {} ORDER BY \
+             CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, \
+             created_at DESC",
+            where_clause
+        );
+
         let mut stmt = conn.prepare(&query)?;
-        let todos = stmt.query_map(rusqlite::params_from_iter(params), |row| {
-            Ok(TodoItem {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                description: row.get(2)?,
-                status: row.get(3)?,
-                priority: row.get(4)?,
-                due_date: row.get(5)?,
-                created_at: row.get(6)?,
-                updated_at: row.get(7)?,
-            })
-        })?
-        .collect::<Result<Vec<_>>>()?;
+        let todos = stmt
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                Ok(TodoItem {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    description: row.get(2)?,
+                    status: row.get(3)?,
+                    priority: row.get(4)?,
+                    scope: row.get(5)?,
+                    due_date: row.get(6)?,
+                    created_at: row.get(7)?,
+                    updated_at: row.get(8)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
 
         Ok(todos)
     }
@@ -301,6 +346,7 @@ impl Database {
         title: Option<&str>,
         description: Option<&str>,
         priority: Option<&str>,
+        scope: Option<&str>,
         due_date: Option<&str>,
     ) -> Result<TodoItem> {
         let conn = self.conn.lock().unwrap();
@@ -308,7 +354,7 @@ impl Database {
 
         // Fetch current values first
         let mut stmt = conn.prepare(
-            "SELECT id, title, description, status, priority, due_date, created_at, updated_at FROM todos WHERE id = ?1"
+            "SELECT id, title, description, status, priority, scope, due_date, created_at, updated_at FROM todos WHERE id = ?1"
         )?;
         let current = stmt.query_row([id], |row| {
             Ok(TodoItem {
@@ -317,20 +363,22 @@ impl Database {
                 description: row.get(2)?,
                 status: row.get(3)?,
                 priority: row.get(4)?,
-                due_date: row.get(5)?,
-                created_at: row.get(6)?,
-                updated_at: row.get(7)?,
+                scope: row.get(5)?,
+                due_date: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
             })
         })?;
 
         let new_title = title.unwrap_or(&current.title);
         let new_description = description.or(current.description.as_deref());
         let new_priority = priority.unwrap_or(&current.priority);
+        let new_scope = scope.unwrap_or(&current.scope);
         let new_due_date = due_date.or(current.due_date.as_deref());
 
         conn.execute(
-            "UPDATE todos SET title = ?1, description = ?2, priority = ?3, due_date = ?4, updated_at = ?5 WHERE id = ?6",
-            rusqlite::params![new_title, new_description, new_priority, new_due_date, &now, id],
+            "UPDATE todos SET title = ?1, description = ?2, priority = ?3, scope = ?4, due_date = ?5, updated_at = ?6 WHERE id = ?7",
+            rusqlite::params![new_title, new_description, new_priority, new_scope, new_due_date, &now, id],
         )?;
 
         Ok(TodoItem {
@@ -339,6 +387,7 @@ impl Database {
             description: new_description.map(|s| s.to_string()),
             status: current.status,
             priority: new_priority.to_string(),
+            scope: new_scope.to_string(),
             due_date: new_due_date.map(|s| s.to_string()),
             created_at: current.created_at,
             updated_at: now,

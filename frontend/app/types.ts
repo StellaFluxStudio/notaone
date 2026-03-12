@@ -19,6 +19,7 @@ export interface TodoItem {
   description: string | null
   status: string
   priority: string
+  scope: string
   due_date: string | null
   created_at: string
   updated_at: string
@@ -45,6 +46,7 @@ export interface SkillItem {
   description: string
   file_path: string
   disable_model_invocation: boolean
+  tools?: string[]
 }
 
 export type AppView = 'home' | 'skills' | 'todos' | 'settings'

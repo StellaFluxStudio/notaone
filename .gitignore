@@ -25,3 +25,7 @@ Thumbs.db
 # Env
 .env
 .env.local
+
+# Workspace runtime data
+.pi/
+src-tauri/.pi/

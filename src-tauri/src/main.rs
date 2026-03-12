@@ -15,7 +15,7 @@ use workspace::{
     load_workspace_dir, workspace_data_dir, skills_dir, db_path_for_workspace,
     get_workspace_config, set_workspace_directory,
 };
-use skills::{list_skills, save_skill, delete_skill};
+use skills::{ensure_default_skills, list_skills, save_skill, delete_skill};
 use commands::{
     config::{save_config, get_config},
     todos::{create_todo, list_todos, update_todo_status, update_todo, delete_todo},
@@ -35,6 +35,7 @@ fn main() {
             std::fs::create_dir_all(&workspace_dir).expect("Failed to create workspace dir");
             std::fs::create_dir_all(workspace_data_dir(&workspace_dir)).expect("Failed to create .smarttodo dir");
             std::fs::create_dir_all(skills_dir(&workspace_dir)).expect("Failed to create .pi/skills dir");
+            ensure_default_skills(&workspace_dir);
 
             let db = Database::new(db_path_for_workspace(&workspace_dir))
                 .expect("Failed to initialize database");
