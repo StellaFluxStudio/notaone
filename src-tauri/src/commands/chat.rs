@@ -673,14 +673,15 @@ pub async fn send_message(
             IMPORTANT RULES:\n\
             1. You start with only two tools: skill_list and skill_load\n\
             2. To use any other tools (like todo_create, todo_list, etc.), you MUST first:\n\
-               - Call skill_list to see available skills\n\
                - Call skill_load with the skill name to activate its tools\n\
-            3. After loading a skill, its tools become available for you to use\n\
-            4. Always load the required skill before attempting to use its tools\n\n\
+               - After loading, immediately call the required tool in the SAME response if possible, or in the next iteration\n\
+            3. Do NOT output explanatory text when loading skills - just load and use them\n\
+            4. Only provide a final text response after all tool operations are complete\n\n\
             Example workflow:\n\
             User: \"Create a todo for me\"\n\
-            1. Call skill_load(\"todo-manager\") to activate todo tools\n\
-            2. Then call todo_create(...) to create the task".to_string()
+            Step 1: Call skill_load(\"todo-manager\")\n\
+            Step 2: Call todo_create(...)\n\
+            Step 3: Provide final response to user".to_string()
         ),
         tool_call_id: None,
         tool_calls: None,
