@@ -98,9 +98,15 @@ export default function AppLayout() {
       unlistenReasoning = fn
     })
 
-    listen<{ session_id: string }>('message-added', event => {
+    listen<{ session_id: string }>('message-added', async (event) => {
       if (event.payload.session_id === currentSessionId) {
-        loadMessages(event.payload.session_id)
+        // Immediately reload messages to show tool calls in real-time
+        try {
+          const msgs = await invoke<Message[]>('get_messages', { sessionId: event.payload.session_id })
+          setMessages(msgs)
+        } catch (error) {
+          console.error('Failed to reload messages:', error)
+        }
       }
     }).then(fn => {
       unlistenMessageAdded = fn
@@ -154,14 +160,7 @@ export default function AppLayout() {
     setStreamingReasoning('')
     setIsStreaming(false)
 
-    // Optimistic user bubble
-    setMessages(prev => [...prev, {
-      id: 'temp-' + Date.now(),
-      session_id: targetSessionId,
-      role: 'user',
-      content: userMessage,
-      created_at: new Date().toISOString(),
-    }])
+    // Don't add optimistic user message - backend will emit message-added event
 
     try {
       await invoke<string>('send_message', { sessionId: targetSessionId, content: userMessage })

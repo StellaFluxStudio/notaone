@@ -644,6 +644,9 @@ pub async fn send_message(
     content: String,
 ) -> Result<String, String> {
     save_chat_message(&state, &session_id, "user", &content)?;
+    
+    // Emit event so frontend can show user message immediately
+    let _ = app.emit("message-added", json!({ "session_id": session_id }));
 
     let config = {
         let db = state.db.lock().unwrap();
