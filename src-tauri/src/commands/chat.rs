@@ -773,13 +773,7 @@ pub async fn send_message(
                                 }
                             }
                             
-                            let meta = format!("Loaded skill: {} (tools: {})", 
-                                skill_name, 
-                                skill_tools.iter()
-                                    .filter_map(|t| t.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            );
+                            let meta = format!("Loaded skill: {}", skill_name);
                             save_chat_message(&state, &session_id, "meta_skill", &meta)?;
                             let _ = app.emit("message-added", json!({ "session_id": session_id }));
                         }

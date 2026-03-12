@@ -45,10 +45,12 @@ export function MetaMessage({ text }: { text: string }) {
 }
 
 export function ToolCallMessage({ text }: { text: string }) {
+  const toolName = text.match(/Tool call:\s*([^\n]+)/)?.[1] ?? text
+
   return (
     <div className="max-w-[90%] border border-[#E8E8ED] bg-[#F9F9FB] rounded-xl px-3 py-2">
       <div className="text-[10px] uppercase tracking-wider text-[#86868B] mb-1">Tool Call</div>
-      <pre className="text-[11px] leading-relaxed whitespace-pre-wrap text-[#1D1D1F] font-mono">{text}</pre>
+      <div className="text-[12px] leading-relaxed text-[#1D1D1F] font-mono">{toolName}</div>
     </div>
   )
 }

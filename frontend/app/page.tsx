@@ -8,7 +8,7 @@ import { listen } from '@tauri-apps/api/event'
 
 import { Message, Session, AppView } from './types'
 import { NavItem } from './components/ui/NavItem'
-import { AIResponse, MetaMessage, ReasoningMessage, ToolCallMessage, ToolResultMessage, UserMessage } from './components/ui/ChatBubbles'
+import { AIResponse, MetaMessage, ReasoningMessage, ToolCallMessage, UserMessage } from './components/ui/ChatBubbles'
 import { HomePanel } from './components/HomePanel'
 import { TodosPanel } from './components/TodosPanel'
 import { SessionsPanel } from './components/SessionsPanel'
@@ -30,6 +30,7 @@ export default function AppLayout() {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const streamListenerReadyRef = useRef(false)
   const inactivityTimerRef = useRef<number | null>(null)
+  const currentSessionIdRef = useRef<string | null>(null)
 
   const resetInactivityTimer = useCallback(() => {
     if (inactivityTimerRef.current) {
@@ -71,6 +72,10 @@ export default function AppLayout() {
   }, [resetInactivityTimer])
 
   useEffect(() => {
+    currentSessionIdRef.current = currentSessionId
+  }, [currentSessionId])
+
+  useEffect(() => {
     setMounted(true)
     initSession()
     resetInactivityTimer()
@@ -98,12 +103,13 @@ export default function AppLayout() {
       unlistenReasoning = fn
     })
 
-    listen<{ session_id: string }>('message-added', async (event) => {
-      if (event.payload.session_id === currentSessionId) {
-        // Immediately reload messages to show tool calls in real-time
+    listen<{ session_id: string }>('message-added', async event => {
+      if (event.payload.session_id === currentSessionIdRef.current) {
         try {
           const msgs = await invoke<Message[]>('get_messages', { sessionId: event.payload.session_id })
           setMessages(msgs)
+          setRequiresNewSession(false)
+          resetInactivityTimer()
         } catch (error) {
           console.error('Failed to reload messages:', error)
         }
@@ -118,7 +124,7 @@ export default function AppLayout() {
       if (unlistenMessageAdded) unlistenMessageAdded()
       if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current)
     }
-  }, [initSession, resetInactivityTimer, currentSessionId, loadMessages])
+  }, [initSession, resetInactivityTimer])
 
   useEffect(() => {
     if (currentSessionId) loadMessages(currentSessionId)
@@ -160,7 +166,13 @@ export default function AppLayout() {
     setStreamingReasoning('')
     setIsStreaming(false)
 
-    // Don't add optimistic user message - backend will emit message-added event
+    setMessages(prev => [...prev, {
+      id: 'temp-' + Date.now(),
+      session_id: targetSessionId,
+      role: 'user',
+      content: userMessage,
+      created_at: new Date().toISOString(),
+    }])
 
     try {
       await invoke<string>('send_message', { sessionId: targetSessionId, content: userMessage })
@@ -275,7 +287,7 @@ export default function AppLayout() {
                 : msg.role === 'assistant' ? <AIResponse key={msg.id} text={msg.content} />
                 : msg.role === 'reasoning' ? <ReasoningMessage key={msg.id} text={msg.content} />
                 : msg.role === 'tool_call' ? <ToolCallMessage key={msg.id} text={msg.content} />
-                : msg.role === 'tool_result' ? <ToolResultMessage key={msg.id} text={msg.content} />
+                : msg.role === 'tool_result' ? null
                 : msg.role === 'meta_skill' ? <MetaMessage key={msg.id} text={msg.content} />
                 : <MetaMessage key={msg.id} text={`${msg.role}: ${msg.content}`} />
             )}
