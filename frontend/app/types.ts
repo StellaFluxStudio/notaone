@@ -49,4 +49,4 @@ export interface SkillItem {
   tools?: string[]
 }
 
-export type AppView = 'home' | 'skills' | 'todos' | 'settings'
+export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings'

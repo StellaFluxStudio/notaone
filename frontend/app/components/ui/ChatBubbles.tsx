@@ -25,3 +25,39 @@ export function UserMessage({ text }: { text: string }) {
     </div>
   )
 }
+
+export function ReasoningMessage({ text, streaming }: { text: string; streaming?: boolean }) {
+  return (
+    <div className="max-w-[90%] border border-dashed border-[#D6D6DB] bg-[#FAFAFC] rounded-2xl p-3">
+      <div className="text-[10px] uppercase tracking-wider text-[#86868B] mb-1">Reasoning</div>
+      <div className="text-[12px] leading-relaxed text-[#4B4B50] whitespace-pre-wrap">{text}</div>
+      {streaming && <span className="inline-block w-1 h-3 bg-[#86868B] ml-1 animate-pulse" />}
+    </div>
+  )
+}
+
+export function MetaMessage({ text }: { text: string }) {
+  return (
+    <div className="max-w-[90%] text-[11px] text-[#86868B] border border-[#E8E8ED] bg-white/80 rounded-xl px-3 py-2">
+      {text}
+    </div>
+  )
+}
+
+export function ToolCallMessage({ text }: { text: string }) {
+  return (
+    <div className="max-w-[90%] border border-[#E8E8ED] bg-[#F9F9FB] rounded-xl px-3 py-2">
+      <div className="text-[10px] uppercase tracking-wider text-[#86868B] mb-1">Tool Call</div>
+      <pre className="text-[11px] leading-relaxed whitespace-pre-wrap text-[#1D1D1F] font-mono">{text}</pre>
+    </div>
+  )
+}
+
+export function ToolResultMessage({ text }: { text: string }) {
+  return (
+    <div className="max-w-[90%] border border-[#E8E8ED] bg-white rounded-xl px-3 py-2">
+      <div className="text-[10px] uppercase tracking-wider text-[#86868B] mb-1">Tool Result</div>
+      <pre className="text-[11px] leading-relaxed whitespace-pre-wrap text-[#1D1D1F] font-mono">{text}</pre>
+    </div>
+  )
+}

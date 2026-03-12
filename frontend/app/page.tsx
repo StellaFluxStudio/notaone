@@ -2,19 +2,21 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Box, Command, LayoutGrid, Settings, Sparkles, Wrench } from 'lucide-react'
+import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { Message, Session, AppView } from './types'
 import { NavItem } from './components/ui/NavItem'
-import { AIResponse, UserMessage } from './components/ui/ChatBubbles'
+import { AIResponse, MetaMessage, ReasoningMessage, ToolCallMessage, ToolResultMessage, UserMessage } from './components/ui/ChatBubbles'
 import { HomePanel } from './components/HomePanel'
 import { TodosPanel } from './components/TodosPanel'
+import { SessionsPanel } from './components/SessionsPanel'
 import { SkillsPanel } from './components/SkillsPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 
 export default function AppLayout() {
+  const INACTIVITY_MS = 30 * 60 * 1000
   const [activeView, setActiveView] = useState<AppView>('home')
   const [mounted, setMounted] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
@@ -22,32 +24,28 @@ export default function AppLayout() {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [streamingContent, setStreamingContent] = useState('')
+  const [streamingReasoning, setStreamingReasoning] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
+  const [requiresNewSession, setRequiresNewSession] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const streamListenerReadyRef = useRef(false)
+  const inactivityTimerRef = useRef<number | null>(null)
 
-  useEffect(() => {
-    setMounted(true)
-    initSession()
+  const resetInactivityTimer = useCallback(() => {
+    if (inactivityTimerRef.current) {
+      window.clearTimeout(inactivityTimerRef.current)
+    }
+    inactivityTimerRef.current = window.setTimeout(() => {
+      setMessages([])
+      setStreamingContent('')
+      setStreamingReasoning('')
+      setIsStreaming(false)
+      setLoading(false)
+      setRequiresNewSession(true)
+    }, INACTIVITY_MS)
+  }, [INACTIVITY_MS])
 
-    if (streamListenerReadyRef.current) return
-    streamListenerReadyRef.current = true
-
-    listen<{ content: string }>('stream-chunk', event => {
-      setStreamingContent(event.payload.content ?? '')
-      setIsStreaming(true)
-    })
-  }, [])
-
-  useEffect(() => {
-    if (currentSessionId) loadMessages(currentSessionId)
-  }, [currentSessionId])
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, streamingContent])
-
-  const initSession = async () => {
+  const initSession = useCallback(async () => {
     try {
       const sessions = await invoke<Session[]>('list_sessions')
       if (sessions.length > 0) {
@@ -59,57 +57,127 @@ export default function AppLayout() {
     } catch (error) {
       console.error('Init session failed:', error)
     }
-  }
+  }, [])
 
-  const loadMessages = async (sessionId: string) => {
+  const loadMessages = useCallback(async (sessionId: string) => {
     try {
       const msgs = await invoke<Message[]>('get_messages', { sessionId })
       setMessages(msgs)
+      setRequiresNewSession(false)
+      resetInactivityTimer()
     } catch (error) {
       console.error('Load messages failed:', error)
     }
+  }, [resetInactivityTimer])
+
+  useEffect(() => {
+    setMounted(true)
+    initSession()
+    resetInactivityTimer()
+
+    if (streamListenerReadyRef.current) return
+    streamListenerReadyRef.current = true
+
+    let unlistenChunk: null | (() => void) = null
+    let unlistenReasoning: null | (() => void) = null
+
+    listen<{ content: string }>('stream-chunk', event => {
+      setStreamingContent(event.payload.content ?? '')
+      setIsStreaming(true)
+      resetInactivityTimer()
+    }).then(fn => {
+      unlistenChunk = fn
+    })
+
+    listen<{ content: string }>('stream-reasoning', event => {
+      setStreamingReasoning(event.payload.content ?? '')
+      setIsStreaming(true)
+      resetInactivityTimer()
+    }).then(fn => {
+      unlistenReasoning = fn
+    })
+
+    return () => {
+      if (unlistenChunk) unlistenChunk()
+      if (unlistenReasoning) unlistenReasoning()
+      if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current)
+    }
+  }, [initSession, resetInactivityTimer])
+
+  useEffect(() => {
+    if (currentSessionId) loadMessages(currentSessionId)
+  }, [currentSessionId, loadMessages])
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, streamingContent, streamingReasoning])
+
+  const createNewSession = async () => {
+    const session = await invoke<Session>('create_session', {
+      title: `New Chat ${new Date().toLocaleString('zh-CN')}`,
+    })
+    setCurrentSessionId(session.id)
+    setMessages([])
+    setStreamingContent('')
+    setStreamingReasoning('')
+    setIsStreaming(false)
+    setRequiresNewSession(false)
+    resetInactivityTimer()
+    return session.id
   }
 
   const handleSend = async () => {
-    if (!input.trim() || loading || !currentSessionId) return
+    if (!input.trim() || loading) return
+
+    let targetSessionId = currentSessionId
+    if (!targetSessionId || requiresNewSession) {
+      targetSessionId = await createNewSession()
+    }
+    if (!targetSessionId) return
+
+    resetInactivityTimer()
 
     const userMessage = input
     setInput('')
     setLoading(true)
     setStreamingContent('')
+    setStreamingReasoning('')
     setIsStreaming(false)
 
     // Optimistic user bubble
     setMessages(prev => [...prev, {
       id: 'temp-' + Date.now(),
-      session_id: currentSessionId,
+      session_id: targetSessionId,
       role: 'user',
       content: userMessage,
       created_at: new Date().toISOString(),
     }])
 
     try {
-      await invoke<string>('send_message', { sessionId: currentSessionId, content: userMessage })
+      await invoke<string>('send_message', { sessionId: targetSessionId, content: userMessage })
     } catch (error) {
       // Show error inline in the chat
       setMessages(prev => [...prev, {
         id: 'err-' + Date.now(),
-        session_id: currentSessionId,
+        session_id: targetSessionId,
         role: 'assistant',
         content: `**错误**: ${error}`,
         created_at: new Date().toISOString(),
       }])
     } finally {
       setStreamingContent('')
+      setStreamingReasoning('')
       setIsStreaming(false)
       setLoading(false)
-      await loadMessages(currentSessionId)
+      await loadMessages(targetSessionId)
+      resetInactivityTimer()
     }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
+      resetInactivityTimer()
       handleSend()
     }
   }
@@ -130,6 +198,7 @@ export default function AppLayout() {
           <NavItem active={activeView === 'home'}     icon={<LayoutGrid size={22} />} onClick={() => setActiveView('home')} />
           <NavItem active={activeView === 'skills'}   icon={<Wrench size={22} />}     onClick={() => setActiveView('skills')} />
           <NavItem active={activeView === 'todos'}    icon={<Box size={22} />}         onClick={() => setActiveView('todos')} />
+          <NavItem active={activeView === 'sessions'} icon={<MessagesSquare size={22} />} onClick={() => setActiveView('sessions')} />
           <NavItem active={activeView === 'settings'} icon={<Settings size={22} />}   onClick={() => setActiveView('settings')} />
         </div>
       </nav>
@@ -144,6 +213,12 @@ export default function AppLayout() {
         >
           {activeView === 'home'     && <HomePanel onOpenTodos={() => setActiveView('todos')} />}
           {activeView === 'todos'    && <TodosPanel />}
+          {activeView === 'sessions' && (
+            <SessionsPanel
+              currentSessionId={currentSessionId}
+              onSelectSession={setCurrentSessionId}
+            />
+          )}
           {activeView === 'skills'   && <SkillsPanel />}
           {activeView === 'settings' && <SettingsPanel />}
         </motion.div>
@@ -168,20 +243,34 @@ export default function AppLayout() {
                 {isStreaming ? 'TYPING...' : 'AVAILABLE'}
               </span>
             </div>
+            <button
+              onClick={createNewSession}
+              className="ml-auto w-8 h-8 rounded-full border border-[#E8E8ED] bg-white text-[#86868B] hover:text-black hover:border-black/20 transition-colors flex items-center justify-center"
+              title="新建会话"
+            >
+              <Plus size={14} />
+            </button>
           </div>
 
           {/* Messages */}
           <div className="flex-1 p-6 overflow-y-auto flex flex-col gap-4">
             {messages.length === 0 && (
               <div className="text-center text-[#86868B] text-sm mt-8">
-                和 Stella 说话，直接管理你的任务
+                {requiresNewSession
+                  ? '已空闲 30 分钟，聊天页面已自动清空。继续输入会自动创建新会话。'
+                  : '和 Stella 说话，直接管理你的任务'}
               </div>
             )}
             {messages.map(msg =>
-              msg.role === 'user'
-                ? <UserMessage key={msg.id} text={msg.content} />
-                : <AIResponse key={msg.id} text={msg.content} />
+              msg.role === 'user' ? <UserMessage key={msg.id} text={msg.content} />
+                : msg.role === 'assistant' ? <AIResponse key={msg.id} text={msg.content} />
+                : msg.role === 'reasoning' ? <ReasoningMessage key={msg.id} text={msg.content} />
+                : msg.role === 'tool_call' ? <ToolCallMessage key={msg.id} text={msg.content} />
+                : msg.role === 'tool_result' ? <ToolResultMessage key={msg.id} text={msg.content} />
+                : msg.role === 'meta_skill' ? <MetaMessage key={msg.id} text={msg.content} />
+                : <MetaMessage key={msg.id} text={`${msg.role}: ${msg.content}`} />
             )}
+            {streamingReasoning && <ReasoningMessage text={streamingReasoning} streaming />}
             {streamingContent && <AIResponse text={streamingContent} streaming />}
             {loading && !streamingContent && (
               <div className="flex gap-3">

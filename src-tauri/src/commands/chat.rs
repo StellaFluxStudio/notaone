@@ -1,7 +1,6 @@
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashSet;
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
@@ -77,11 +76,35 @@ pub struct ChatChoice {
 pub struct DeltaContent {
     #[serde(default)]
     pub content: Option<String>,
+    #[serde(default)]
+    pub reasoning_content: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
 pub struct StreamChunk {
     pub content: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct StreamReasoning {
+    pub content: String,
+}
+
+fn save_chat_message(
+    state: &State<'_, AppState>,
+    session_id: &str,
+    role: &str,
+    content: &str,
+) -> Result<(), String> {
+    let db = state.db.lock().unwrap();
+    let id = Uuid::new_v4().to_string();
+    db.save_message(&id, session_id, role, content)
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn merge_overlap(existing: &str, incoming: &str) -> String {
@@ -103,14 +126,13 @@ fn merge_overlap(existing: &str, incoming: &str) -> String {
     merged
 }
 
-fn build_skill_context(workspace: &std::path::Path) -> (String, HashSet<String>) {
+fn list_available_skills(workspace: &std::path::Path) -> Vec<Value> {
     let base_dir = skills_dir(workspace);
     if !base_dir.exists() {
-        return (String::new(), HashSet::new());
+        return Vec::new();
     }
 
-    let mut prompt_parts: Vec<String> = Vec::new();
-    let mut enabled_tools: HashSet<String> = HashSet::new();
+    let mut skills = Vec::new();
 
     if let Ok(entries) = std::fs::read_dir(&base_dir) {
         let mut paths: Vec<_> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
@@ -118,7 +140,7 @@ fn build_skill_context(workspace: &std::path::Path) -> (String, HashSet<String>)
 
         for path in paths {
             let skill_file = if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("md") {
-                path
+                path.clone()
             } else {
                 let nested = path.join("SKILL.md");
                 if nested.exists() { nested } else { continue }
@@ -126,29 +148,90 @@ fn build_skill_context(workspace: &std::path::Path) -> (String, HashSet<String>)
 
             let Ok(content) = std::fs::read_to_string(&skill_file) else { continue };
             let item = parse_skill_markdown(&content, "unknown");
-            if item.disable_model_invocation {
-                continue;
-            }
+            
+            let skill_name = if path.is_file() {
+                path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown").to_string()
+            } else {
+                path.file_name().and_then(|s| s.to_str()).unwrap_or("unknown").to_string()
+            };
 
-            for tool in item.tools {
-                enabled_tools.insert(tool);
-            }
-
-            let body = skill_body(&content).trim();
-            if !body.is_empty() {
-                prompt_parts.push(format!("## Skill: {}\n{}", item.name, body));
-            }
+            skills.push(json!({
+                "name": skill_name,
+                "description": item.description,
+                "tools": item.tools,
+                "disable_model_invocation": item.disable_model_invocation
+            }));
         }
     }
 
-    (prompt_parts.join("\n\n---\n\n"), enabled_tools)
+    skills
 }
 
-fn tool_definitions(enabled: &HashSet<String>) -> Vec<ToolDefinition> {
-    let mut defs = Vec::new();
+fn load_skill_by_name(workspace: &std::path::Path, skill_name: &str) -> Result<(String, Vec<String>), String> {
+    let base_dir = skills_dir(workspace);
+    let skill_file = base_dir.join(skill_name).join("SKILL.md");
+    
+    if !skill_file.exists() {
+        let alt_file = base_dir.join(format!("{}.md", skill_name));
+        if !alt_file.exists() {
+            return Err(format!("Skill '{}' not found", skill_name));
+        }
+        return load_skill_from_file(&alt_file);
+    }
+    
+    load_skill_from_file(&skill_file)
+}
 
-    if enabled.contains("todo_create") {
-        defs.push(ToolDefinition {
+fn load_skill_from_file(path: &std::path::Path) -> Result<(String, Vec<String>), String> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read skill file: {}", e))?;
+    
+    let item = parse_skill_markdown(&content, "unknown");
+    
+    if item.disable_model_invocation {
+        return Err("This skill has model invocation disabled".to_string());
+    }
+    
+    let body = skill_body(&content).trim().to_string();
+    
+    Ok((body, item.tools))
+}
+
+fn base_tool_definitions() -> Vec<ToolDefinition> {
+    vec![
+        ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "skill_list".to_string(),
+                description: "List all available skills in the workspace".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }),
+            },
+        },
+        ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "skill_load".to_string(),
+                description: "Load a specific skill by name to activate its tools and instructions".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "skill_name": { "type": "string", "description": "The name of the skill to load" }
+                    },
+                    "required": ["skill_name"],
+                    "additionalProperties": false
+                }),
+            },
+        },
+    ]
+}
+
+fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
+    match tool_name {
+        "todo_create" => Some(ToolDefinition {
             kind: "function".to_string(),
             function: ToolFunctionDefinition {
                 name: "todo_create".to_string(),
@@ -166,11 +249,8 @@ fn tool_definitions(enabled: &HashSet<String>) -> Vec<ToolDefinition> {
                     "additionalProperties": false
                 }),
             },
-        });
-    }
-
-    if enabled.contains("todo_list") {
-        defs.push(ToolDefinition {
+        }),
+        "todo_list" => Some(ToolDefinition {
             kind: "function".to_string(),
             function: ToolFunctionDefinition {
                 name: "todo_list".to_string(),
@@ -184,11 +264,8 @@ fn tool_definitions(enabled: &HashSet<String>) -> Vec<ToolDefinition> {
                     "additionalProperties": false
                 }),
             },
-        });
-    }
-
-    if enabled.contains("todo_update_status") {
-        defs.push(ToolDefinition {
+        }),
+        "todo_update_status" => Some(ToolDefinition {
             kind: "function".to_string(),
             function: ToolFunctionDefinition {
                 name: "todo_update_status".to_string(),
@@ -203,11 +280,8 @@ fn tool_definitions(enabled: &HashSet<String>) -> Vec<ToolDefinition> {
                     "additionalProperties": false
                 }),
             },
-        });
-    }
-
-    if enabled.contains("todo_update") {
-        defs.push(ToolDefinition {
+        }),
+        "todo_update" => Some(ToolDefinition {
             kind: "function".to_string(),
             function: ToolFunctionDefinition {
                 name: "todo_update".to_string(),
@@ -226,11 +300,8 @@ fn tool_definitions(enabled: &HashSet<String>) -> Vec<ToolDefinition> {
                     "additionalProperties": false
                 }),
             },
-        });
-    }
-
-    if enabled.contains("todo_delete") {
-        defs.push(ToolDefinition {
+        }),
+        "todo_delete" => Some(ToolDefinition {
             kind: "function".to_string(),
             function: ToolFunctionDefinition {
                 name: "todo_delete".to_string(),
@@ -244,10 +315,9 @@ fn tool_definitions(enabled: &HashSet<String>) -> Vec<ToolDefinition> {
                     "additionalProperties": false
                 }),
             },
-        });
+        }),
+        _ => None,
     }
-
-    defs
 }
 
 async fn call_chat_non_stream(
@@ -301,7 +371,7 @@ async fn call_chat_stream_final(
     api_key: &str,
     model: &str,
     messages: &[ApiMessage],
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
     let request_body = ChatRequest {
         model: model.to_string(),
         messages: messages.to_vec(),
@@ -331,6 +401,7 @@ async fn call_chat_stream_final(
     let reader = BufReader::new(tokio_util::io::StreamReader::new(stream));
     let mut lines = reader.lines();
     let mut full_response = String::new();
+    let mut full_reasoning = String::new();
 
     while let Ok(Some(line)) = lines.next_line().await {
         if line.is_empty() {
@@ -346,6 +417,23 @@ async fn call_chat_stream_final(
         if let Ok(parsed) = serde_json::from_str::<ChatResponse>(json_str) {
             if let Some(choice) = parsed.choices.first() {
                 if let Some(delta) = &choice.delta {
+                    let reasoning_piece = delta
+                        .reasoning_content
+                        .as_deref()
+                        .or(delta.reasoning.as_deref())
+                        .or(delta.thinking.as_deref())
+                        .unwrap_or("");
+
+                    if !reasoning_piece.is_empty() {
+                        full_reasoning = merge_overlap(&full_reasoning, reasoning_piece);
+                        let _ = app.emit(
+                            "stream-reasoning",
+                            StreamReasoning {
+                                content: full_reasoning.clone(),
+                            },
+                        );
+                    }
+
                     if let Some(chunk) = &delta.content {
                         if !chunk.is_empty() {
                             full_response = merge_overlap(&full_response, chunk);
@@ -362,7 +450,7 @@ async fn call_chat_stream_final(
         }
     }
 
-    Ok(full_response)
+    Ok((full_response, full_reasoning))
 }
 
 fn arg_string(args: &Value, key: &str) -> Option<String> {
@@ -397,11 +485,29 @@ async fn execute_tool_call(
     app: &AppHandle,
     state: &State<'_, AppState>,
     tool_call: &ToolCall,
+    workspace: &std::path::Path,
 ) -> Result<Value, String> {
     let args: Value = serde_json::from_str(&tool_call.function.arguments).unwrap_or_else(|_| json!({}));
     let name = tool_call.function.name.as_str();
 
     match name {
+        "skill_list" => {
+            let skills = list_available_skills(workspace);
+            Ok(json!({ "ok": true, "skills": skills }))
+        }
+        "skill_load" => {
+            let skill_name = arg_string(&args, "skill_name")
+                .ok_or_else(|| "skill_load requires skill_name parameter".to_string())?;
+            
+            let (body, tools) = load_skill_by_name(workspace, &skill_name)?;
+            
+            Ok(json!({
+                "ok": true,
+                "skill_name": skill_name,
+                "body": body,
+                "tools": tools
+            }))
+        }
         "todo_create" => {
             let title = arg_string(&args, "title").ok_or_else(|| "todo_create 缺少 title".to_string())?;
             let description = arg_string(&args, "description");
@@ -537,12 +643,7 @@ pub async fn send_message(
     session_id: String,
     content: String,
 ) -> Result<String, String> {
-    let user_msg_id = Uuid::new_v4().to_string();
-    {
-        let db = state.db.lock().unwrap();
-        db.save_message(&user_msg_id, &session_id, "user", &content)
-            .map_err(|e| e.to_string())?;
-    }
+    save_chat_message(&state, &session_id, "user", &content)?;
 
     let config = {
         let db = state.db.lock().unwrap();
@@ -551,8 +652,11 @@ pub async fn send_message(
     .ok_or_else(|| "请先在「设置」页面填写 API Base URL、Model 和 API Key，然后保存。".to_string())?;
 
     let workspace = state.workspace_dir.lock().unwrap().clone();
-    let (system_prompt, enabled_tool_names) = build_skill_context(&workspace);
-    let tools = tool_definitions(&enabled_tool_names);
+
+    // Start with only base tools (skill_list and skill_load)
+    let mut tools = base_tool_definitions();
+    let mut loaded_skills: Vec<String> = Vec::new();
+    let mut skill_prompts: Vec<String> = Vec::new();
 
     let history = {
         let db = state.db.lock().unwrap();
@@ -560,22 +664,16 @@ pub async fn send_message(
     };
 
     let mut api_messages: Vec<ApiMessage> = Vec::new();
-    if !system_prompt.is_empty() {
-        api_messages.push(ApiMessage {
-            role: "system".to_string(),
-            content: Some(system_prompt),
-            tool_call_id: None,
-            tool_calls: None,
-        });
-    }
 
     for m in history {
-        api_messages.push(ApiMessage {
-            role: m.role,
-            content: Some(m.content),
-            tool_call_id: None,
-            tool_calls: None,
-        });
+        if m.role == "user" || m.role == "assistant" || m.role == "system" {
+            api_messages.push(ApiMessage {
+                role: m.role,
+                content: Some(m.content),
+                tool_call_id: None,
+                tool_calls: None,
+            });
+        }
     }
 
     let client = reqwest::Client::new();
@@ -606,12 +704,56 @@ pub async fn send_message(
         });
 
         for tool_call in tool_calls {
-            let output = execute_tool_call(&app, &state, &tool_call).await;
+            let tool_call_text = format!(
+                "Tool call: {}\nargs: {}",
+                tool_call.function.name,
+                tool_call.function.arguments
+            );
+            save_chat_message(&state, &session_id, "tool_call", &tool_call_text)?;
+
+            let output = execute_tool_call(&app, &state, &tool_call, &workspace).await;
+            
+            // Handle skill_load specially: dynamically register tools
+            if tool_call.function.name == "skill_load" {
+                if let Ok(ref result) = output {
+                    if let Some(skill_name) = result.get("skill_name").and_then(|v| v.as_str()) {
+                        if let Some(skill_tools) = result.get("tools").and_then(|v| v.as_array()) {
+                            loaded_skills.push(skill_name.to_string());
+                            
+                            if let Some(body) = result.get("body").and_then(|v| v.as_str()) {
+                                if !body.trim().is_empty() {
+                                    skill_prompts.push(format!("## Skill: {}\n{}", skill_name, body));
+                                }
+                            }
+                            
+                            for tool in skill_tools {
+                                if let Some(tool_name) = tool.as_str() {
+                                    if let Some(tool_def) = get_tool_definition(tool_name) {
+                                        tools.push(tool_def);
+                                    }
+                                }
+                            }
+                            
+                            let meta = format!("Loaded skill: {} (tools: {})", 
+                                skill_name, 
+                                skill_tools.iter()
+                                    .filter_map(|t| t.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            );
+                            save_chat_message(&state, &session_id, "meta_skill", &meta)?;
+                        }
+                    }
+                }
+            }
+            
             let tool_result_str = match output {
                 Ok(v) => serde_json::to_string(&v).unwrap_or_else(|_| "{}".to_string()),
                 Err(err) => serde_json::to_string(&json!({ "ok": false, "error": err }))
                     .unwrap_or_else(|_| "{\"ok\":false}".to_string()),
             };
+
+            save_chat_message(&state, &session_id, "tool_result", &tool_result_str)?;
 
             api_messages.push(ApiMessage {
                 role: "tool".to_string(),
@@ -619,6 +761,18 @@ pub async fn send_message(
                 tool_call_id: Some(tool_call.id),
                 tool_calls: None,
             });
+        }
+        
+        // Inject skill prompts into system context after tools are loaded
+        if !skill_prompts.is_empty() {
+            let combined_prompt = skill_prompts.join("\n\n---\n\n");
+            api_messages.insert(0, ApiMessage {
+                role: "system".to_string(),
+                content: Some(combined_prompt),
+                tool_call_id: None,
+                tool_calls: None,
+            });
+            skill_prompts.clear();
         }
     }
 
@@ -633,7 +787,7 @@ pub async fn send_message(
         tool_calls: None,
     });
 
-    let final_response = call_chat_stream_final(
+    let (final_response, final_reasoning) = call_chat_stream_final(
         &app,
         &client,
         &config.base_url,
@@ -643,12 +797,10 @@ pub async fn send_message(
     )
     .await?;
 
-    {
-        let db = state.db.lock().unwrap();
-        let assistant_msg_id = Uuid::new_v4().to_string();
-        db.save_message(&assistant_msg_id, &session_id, "assistant", &final_response)
-            .map_err(|e| e.to_string())?;
+    if !final_reasoning.trim().is_empty() {
+        save_chat_message(&state, &session_id, "reasoning", &final_reasoning)?;
     }
+    save_chat_message(&state, &session_id, "assistant", &final_response)?;
 
     Ok(final_response)
 }
