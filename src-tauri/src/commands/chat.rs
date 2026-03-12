@@ -664,6 +664,27 @@ pub async fn send_message(
     };
 
     let mut api_messages: Vec<ApiMessage> = Vec::new();
+    
+    // Add system prompt explaining skill loading mechanism
+    api_messages.push(ApiMessage {
+        role: "system".to_string(),
+        content: Some(
+            "You are a task management assistant. You have access to skills that provide specialized tools.\n\n\
+            IMPORTANT RULES:\n\
+            1. You start with only two tools: skill_list and skill_load\n\
+            2. To use any other tools (like todo_create, todo_list, etc.), you MUST first:\n\
+               - Call skill_list to see available skills\n\
+               - Call skill_load with the skill name to activate its tools\n\
+            3. After loading a skill, its tools become available for you to use\n\
+            4. Always load the required skill before attempting to use its tools\n\n\
+            Example workflow:\n\
+            User: \"Create a todo for me\"\n\
+            1. Call skill_load(\"todo-manager\") to activate todo tools\n\
+            2. Then call todo_create(...) to create the task".to_string()
+        ),
+        tool_call_id: None,
+        tool_calls: None,
+    });
 
     for m in history {
         if m.role == "user" || m.role == "assistant" || m.role == "system" {
@@ -716,7 +737,18 @@ pub async fn send_message(
 
             let output = execute_tool_call(&app, &state, &tool_call, &workspace).await;
             
-            // Handle skill_load specially: dynamically register tools
+            let tool_result_str = match &output {
+                Ok(v) => serde_json::to_string(&v).unwrap_or_else(|_| "{}".to_string()),
+                Err(err) => serde_json::to_string(&json!({ "ok": false, "error": err }))
+                    .unwrap_or_else(|_| "{\"ok\":false}".to_string()),
+            };
+
+            save_chat_message(&state, &session_id, "tool_result", &tool_result_str)?;
+            
+            // Emit event to notify frontend immediately
+            let _ = app.emit("message-added", json!({ "session_id": session_id }));
+            
+            // Handle skill_load specially: dynamically register tools AFTER saving tool_result
             if tool_call.function.name == "skill_load" {
                 if let Ok(ref result) = output {
                     if let Some(skill_name) = result.get("skill_name").and_then(|v| v.as_str()) {
@@ -750,17 +782,6 @@ pub async fn send_message(
                     }
                 }
             }
-            
-            let tool_result_str = match output {
-                Ok(v) => serde_json::to_string(&v).unwrap_or_else(|_| "{}".to_string()),
-                Err(err) => serde_json::to_string(&json!({ "ok": false, "error": err }))
-                    .unwrap_or_else(|_| "{\"ok\":false}".to_string()),
-            };
-
-            save_chat_message(&state, &session_id, "tool_result", &tool_result_str)?;
-            
-            // Emit event to notify frontend immediately
-            let _ = app.emit("message-added", json!({ "session_id": session_id }));
 
             api_messages.push(ApiMessage {
                 role: "tool".to_string(),
