@@ -295,6 +295,56 @@ impl Database {
         Ok(())
     }
 
+    pub fn update_todo(
+        &self,
+        id: &str,
+        title: Option<&str>,
+        description: Option<&str>,
+        priority: Option<&str>,
+        due_date: Option<&str>,
+    ) -> Result<TodoItem> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        // Fetch current values first
+        let mut stmt = conn.prepare(
+            "SELECT id, title, description, status, priority, due_date, created_at, updated_at FROM todos WHERE id = ?1"
+        )?;
+        let current = stmt.query_row([id], |row| {
+            Ok(TodoItem {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                description: row.get(2)?,
+                status: row.get(3)?,
+                priority: row.get(4)?,
+                due_date: row.get(5)?,
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        })?;
+
+        let new_title = title.unwrap_or(&current.title);
+        let new_description = description.or(current.description.as_deref());
+        let new_priority = priority.unwrap_or(&current.priority);
+        let new_due_date = due_date.or(current.due_date.as_deref());
+
+        conn.execute(
+            "UPDATE todos SET title = ?1, description = ?2, priority = ?3, due_date = ?4, updated_at = ?5 WHERE id = ?6",
+            rusqlite::params![new_title, new_description, new_priority, new_due_date, &now, id],
+        )?;
+
+        Ok(TodoItem {
+            id: current.id,
+            title: new_title.to_string(),
+            description: new_description.map(|s| s.to_string()),
+            status: current.status,
+            priority: new_priority.to_string(),
+            due_date: new_due_date.map(|s| s.to_string()),
+            created_at: current.created_at,
+            updated_at: now,
+        })
+    }
+
     pub fn delete_todo(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM todos WHERE id = ?1", [id])?;
