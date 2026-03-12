@@ -710,6 +710,9 @@ pub async fn send_message(
                 tool_call.function.arguments
             );
             save_chat_message(&state, &session_id, "tool_call", &tool_call_text)?;
+            
+            // Emit event to notify frontend immediately
+            let _ = app.emit("message-added", json!({ "session_id": session_id }));
 
             let output = execute_tool_call(&app, &state, &tool_call, &workspace).await;
             
@@ -742,6 +745,7 @@ pub async fn send_message(
                                     .join(", ")
                             );
                             save_chat_message(&state, &session_id, "meta_skill", &meta)?;
+                            let _ = app.emit("message-added", json!({ "session_id": session_id }));
                         }
                     }
                 }
@@ -754,6 +758,9 @@ pub async fn send_message(
             };
 
             save_chat_message(&state, &session_id, "tool_result", &tool_result_str)?;
+            
+            // Emit event to notify frontend immediately
+            let _ = app.emit("message-added", json!({ "session_id": session_id }));
 
             api_messages.push(ApiMessage {
                 role: "tool".to_string(),

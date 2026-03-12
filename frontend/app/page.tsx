@@ -80,6 +80,7 @@ export default function AppLayout() {
 
     let unlistenChunk: null | (() => void) = null
     let unlistenReasoning: null | (() => void) = null
+    let unlistenMessageAdded: null | (() => void) = null
 
     listen<{ content: string }>('stream-chunk', event => {
       setStreamingContent(event.payload.content ?? '')
@@ -97,12 +98,21 @@ export default function AppLayout() {
       unlistenReasoning = fn
     })
 
+    listen<{ session_id: string }>('message-added', event => {
+      if (event.payload.session_id === currentSessionId) {
+        loadMessages(event.payload.session_id)
+      }
+    }).then(fn => {
+      unlistenMessageAdded = fn
+    })
+
     return () => {
       if (unlistenChunk) unlistenChunk()
       if (unlistenReasoning) unlistenReasoning()
+      if (unlistenMessageAdded) unlistenMessageAdded()
       if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current)
     }
-  }, [initSession, resetInactivityTimer])
+  }, [initSession, resetInactivityTimer, currentSessionId, loadMessages])
 
   useEffect(() => {
     if (currentSessionId) loadMessages(currentSessionId)
