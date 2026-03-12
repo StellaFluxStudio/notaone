@@ -89,10 +89,17 @@ impl Database {
                 role TEXT NOT NULL,
                 content TEXT NOT NULL,
                 created_at TEXT NOT NULL,
+                seq INTEGER,
                 FOREIGN KEY (session_id) REFERENCES chat_sessions(id)
             )",
             [],
         )?;
+        
+        // Add seq column if it doesn't exist (migration)
+        let _ = conn.execute(
+            "ALTER TABLE chat_messages ADD COLUMN seq INTEGER",
+            [],
+        );
 
         conn.execute(
             "CREATE TABLE IF NOT EXISTS todos (
@@ -210,10 +217,17 @@ impl Database {
     pub fn save_message(&self, id: &str, session_id: &str, role: &str, content: &str) -> Result<ChatMessage> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
+        
+        // Get next sequence number for this session
+        let seq: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_messages WHERE session_id = ?1",
+            [session_id],
+            |row| row.get(0)
+        )?;
 
         conn.execute(
-            "INSERT INTO chat_messages (id, session_id, role, content, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            [id, session_id, role, content, &now],
+            "INSERT INTO chat_messages (id, session_id, role, content, created_at, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![id, session_id, role, content, &now, seq],
         )?;
 
         Ok(ChatMessage {
@@ -227,7 +241,7 @@ impl Database {
 
     pub fn get_messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, session_id, role, content, created_at FROM chat_messages WHERE session_id = ?1 ORDER BY created_at ASC")?;
+        let mut stmt = conn.prepare("SELECT id, session_id, role, content, created_at FROM chat_messages WHERE session_id = ?1 ORDER BY seq ASC, created_at ASC")?;
         
         let messages = stmt.query_map([session_id], |row| {
             Ok(ChatMessage {
