@@ -32,13 +32,16 @@ pub fn create_todo(
     priority: String,
     scope: Option<String>,
     due_date: Option<String>,
+    parent_id: Option<String>,
+    weight: Option<i64>,
 ) -> Result<TodoItem, String> {
     let db = state.db.lock().unwrap();
     let id = Uuid::new_v4().to_string();
     let scope = scope.as_deref().unwrap_or("short_term");
+    let weight = weight.unwrap_or(1);
     validate_priority(&priority)?;
     validate_scope(scope)?;
-    db.create_todo(&id, &title, description.as_deref(), &priority, scope, due_date.as_deref())
+    db.create_todo(&id, &title, description.as_deref(), &priority, scope, due_date.as_deref(), parent_id.as_deref(), weight)
         .map_err(|e| e.to_string())
 }
 

@@ -39,8 +39,14 @@ pub struct TodoItem {
     pub priority: String,  // low | medium | high
     pub scope: String,     // short_term | long_term
     pub due_date: Option<String>,
+    pub parent_id: Option<String>,
+    pub weight: i64,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtasks: Option<Vec<TodoItem>>,
 }
 
 pub struct Database {
@@ -121,6 +127,18 @@ impl Database {
             "ALTER TABLE todos ADD COLUMN scope TEXT NOT NULL DEFAULT 'short_term'",
             [],
         );
+        
+        // Migrate: add parent_id column for subtasks
+        let _ = conn.execute(
+            "ALTER TABLE todos ADD COLUMN parent_id TEXT",
+            [],
+        );
+        
+        // Migrate: add weight column for progress calculation
+        let _ = conn.execute(
+            "ALTER TABLE todos ADD COLUMN weight INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
 
         Ok(())
     }
@@ -148,20 +166,21 @@ impl Database {
 
     pub fn get_config(&self) -> Result<Option<AppConfig>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, base_url, model, api_key, created_at, updated_at FROM app_config LIMIT 1")?;
-        
-        let config = stmt.query_row([], |row| {
-            Ok(AppConfig {
-                id: row.get(0)?,
-                base_url: row.get(1)?,
-                model: row.get(2)?,
-                api_key: row.get(3)?,
-                created_at: row.get(4)?,
-                updated_at: row.get(5)?,
-            })
-        }).optional()?;
-
-        Ok(config)
+        conn.query_row(
+            "SELECT id, base_url, model, api_key, created_at, updated_at FROM app_config LIMIT 1",
+            [],
+            |row| {
+                Ok(AppConfig {
+                    id: row.get(0)?,
+                    base_url: row.get(1)?,
+                    model: row.get(2)?,
+                    api_key: row.get(3)?,
+                    created_at: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            },
+        )
+        .optional()
     }
 
     pub fn create_session(&self, id: &str, title: &str) -> Result<ChatSession> {
@@ -183,18 +202,19 @@ impl Database {
 
     pub fn get_session(&self, id: &str) -> Result<Option<ChatSession>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?1")?;
-        
-        let session = stmt.query_row([id], |row| {
-            Ok(ChatSession {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                created_at: row.get(2)?,
-                updated_at: row.get(3)?,
-            })
-        }).optional()?;
-
-        Ok(session)
+        conn.query_row(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?1",
+            [id],
+            |row| {
+                Ok(ChatSession {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    created_at: row.get(2)?,
+                    updated_at: row.get(3)?,
+                })
+            },
+        )
+        .optional()
     }
 
     pub fn list_sessions(&self) -> Result<Vec<ChatSession>> {
@@ -265,14 +285,16 @@ impl Database {
         priority: &str,
         scope: &str,
         due_date: Option<&str>,
+        parent_id: Option<&str>,
+        weight: i64,
     ) -> Result<TodoItem> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
         conn.execute(
-            "INSERT INTO todos (id, title, description, status, priority, scope, due_date, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7, ?8)",
-            rusqlite::params![id, title, description, priority, scope, due_date, &now, &now],
+            "INSERT INTO todos (id, title, description, status, priority, scope, due_date, parent_id, weight, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![id, title, description, priority, scope, due_date, parent_id, weight, &now, &now],
         )?;
 
         Ok(TodoItem {
@@ -283,9 +305,40 @@ impl Database {
             priority: priority.to_string(),
             scope: scope.to_string(),
             due_date: due_date.map(|s| s.to_string()),
+            parent_id: parent_id.map(|s| s.to_string()),
+            weight,
             created_at: now.clone(),
             updated_at: now,
+            progress: None,
+            subtasks: None,
         })
+    }
+
+    fn calculate_progress(&self, conn: &Connection, parent_id: &str) -> Result<f64> {
+        let mut stmt = conn.prepare(
+            "SELECT status, weight FROM todos WHERE parent_id = ?1"
+        )?;
+        
+        let subtasks: Vec<(String, i64)> = stmt.query_map([parent_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<Vec<_>>>()?;
+        
+        if subtasks.is_empty() {
+            return Ok(0.0);
+        }
+        
+        let total_weight: i64 = subtasks.iter().map(|(_, w)| w).sum();
+        if total_weight == 0 {
+            return Ok(0.0);
+        }
+        
+        let completed_weight: i64 = subtasks.iter()
+            .filter(|(status, _)| status == "completed")
+            .map(|(_, w)| w)
+            .sum();
+        
+        Ok((completed_weight as f64 / total_weight as f64) * 100.0)
     }
 
     pub fn list_todos(
@@ -315,29 +368,44 @@ impl Database {
         };
 
         let query = format!(
-            "SELECT id, title, description, status, priority, scope, due_date, created_at, updated_at \
+            "SELECT id, title, description, status, priority, scope, due_date, parent_id, weight, created_at, updated_at \
              FROM todos {} ORDER BY \
+             CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END, \
              CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, \
              created_at DESC",
             where_clause
         );
 
         let mut stmt = conn.prepare(&query)?;
-        let todos = stmt
+        let mut todos = stmt
             .query_map(rusqlite::params_from_iter(params), |row| {
+                let id: String = row.get(0)?;
+                let parent_id: Option<String> = row.get(7)?;
+                
                 Ok(TodoItem {
-                    id: row.get(0)?,
+                    id: id.clone(),
                     title: row.get(1)?,
                     description: row.get(2)?,
                     status: row.get(3)?,
                     priority: row.get(4)?,
                     scope: row.get(5)?,
                     due_date: row.get(6)?,
-                    created_at: row.get(7)?,
-                    updated_at: row.get(8)?,
+                    parent_id,
+                    weight: row.get(8)?,
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                    progress: None,
+                    subtasks: None,
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
+
+        // Calculate progress for parent tasks
+        for todo in &mut todos {
+            if todo.parent_id.is_none() {
+                todo.progress = Some(self.calculate_progress(&conn, &todo.id)?);
+            }
+        }
 
         Ok(todos)
     }
@@ -368,7 +436,7 @@ impl Database {
 
         // Fetch current values first
         let mut stmt = conn.prepare(
-            "SELECT id, title, description, status, priority, scope, due_date, created_at, updated_at FROM todos WHERE id = ?1"
+            "SELECT id, title, description, status, priority, scope, due_date, parent_id, weight, created_at, updated_at FROM todos WHERE id = ?1"
         )?;
         let current = stmt.query_row([id], |row| {
             Ok(TodoItem {
@@ -379,8 +447,12 @@ impl Database {
                 priority: row.get(4)?,
                 scope: row.get(5)?,
                 due_date: row.get(6)?,
-                created_at: row.get(7)?,
-                updated_at: row.get(8)?,
+                parent_id: row.get(7)?,
+                weight: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+                progress: None,
+                subtasks: None,
             })
         })?;
 
@@ -403,8 +475,12 @@ impl Database {
             priority: new_priority.to_string(),
             scope: new_scope.to_string(),
             due_date: new_due_date.map(|s| s.to_string()),
+            parent_id: current.parent_id,
+            weight: current.weight,
             created_at: current.created_at,
             updated_at: now,
+            progress: None,
+            subtasks: None,
         })
     }
 

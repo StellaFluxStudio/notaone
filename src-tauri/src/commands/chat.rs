@@ -235,15 +235,17 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
             kind: "function".to_string(),
             function: ToolFunctionDefinition {
                 name: "todo_create".to_string(),
-                description: "创建一个 TODO 任务".to_string(),
+                description: "创建一个 TODO 任务，可以是独立任务或子任务".to_string(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "title": { "type": "string" },
-                        "description": { "type": "string" },
-                        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
-                        "scope": { "type": "string", "enum": ["short_term", "long_term"] },
-                        "due_date": { "type": "string" }
+                        "title": { "type": "string", "description": "任务标题" },
+                        "description": { "type": "string", "description": "任务描述" },
+                        "priority": { "type": "string", "enum": ["low", "medium", "high"], "description": "优先级" },
+                        "scope": { "type": "string", "enum": ["short_term", "long_term"], "description": "短期或长期任务" },
+                        "due_date": { "type": "string", "description": "截止日期" },
+                        "parent_id": { "type": "string", "description": "父任务ID，如果是子任务则填写" },
+                        "weight": { "type": "integer", "description": "权重，用于计算父任务进度，默认为1" }
                     },
                     "required": ["title"],
                     "additionalProperties": false
@@ -514,6 +516,8 @@ async fn execute_tool_call(
             let priority = validate_priority(arg_string(&args, "priority"))?;
             let scope = validate_scope(arg_string(&args, "scope"))?;
             let due_date = arg_string(&args, "due_date");
+            let parent_id = arg_string(&args, "parent_id");
+            let weight = args.get("weight").and_then(|v| v.as_i64()).unwrap_or(1);
 
             let todo = {
                 let db = state.db.lock().unwrap();
@@ -525,6 +529,8 @@ async fn execute_tool_call(
                     &priority,
                     &scope,
                     due_date.as_deref(),
+                    parent_id.as_deref(),
+                    weight,
                 )
                 .map_err(|e| e.to_string())?
             };

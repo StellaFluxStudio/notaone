@@ -1,8 +1,25 @@
 import { motion } from 'framer-motion'
 import { ArrowRight, Plus, Sparkles } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { TodoItem } from '../types'
 import { TodoRow } from './ui/TodoRow'
 
 export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void, isChatOpen?: boolean }) {
+  const [longTermTasks, setLongTermTasks] = useState<TodoItem[]>([])
+
+  useEffect(() => {
+    const loadLongTermTasks = async () => {
+      try {
+        const items = await invoke<TodoItem[]>('list_todos', { status: null, scope: 'long_term' })
+        // Only show parent tasks (tasks without parent_id)
+        setLongTermTasks(items.filter(t => !t.parent_id))
+      } catch (error) {
+        console.error('Failed to load long-term tasks:', error)
+      }
+    }
+    loadLongTermTasks()
+  }, [])
   return (
     <div className={`w-full mx-auto flex flex-col gap-10 transition-all duration-500`}>
       <motion.header
@@ -85,21 +102,42 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
           className={`${isChatOpen ? 'col-span-1' : 'col-span-1 lg:col-span-7'} apple-card p-10`}
         >
           <div className="flex justify-between items-center mb-8">
-            <h3 className="text-xl font-medium text-[#1D1D1F]">Pending Tasks</h3>
+            <h3 className="text-xl font-medium text-[#1D1D1F]">长期任务进度</h3>
             <button
               onClick={onOpenTodos}
               className="text-[#86868B] hover:text-black transition-colors font-medium text-sm flex items-center gap-1"
             >
-              View List <ArrowRight size={14} />
+              查看全部 <ArrowRight size={14} />
             </button>
           </div>
-          <div className="flex flex-col gap-0 border border-[#E8E8ED] bg-[#F9F9FB] rounded-2xl overflow-hidden">
-            <TodoRow active title="Refactor System Architecture" time="09:00 AM" />
-            <div className="w-full h-[1px] bg-[#E8E8ED] ml-12" />
-            <TodoRow title="Tauri Rust binding integration" time="02:00 PM" />
-            <div className="w-full h-[1px] bg-[#E8E8ED] ml-12" />
-            <TodoRow title="Code review for core pipeline" time="04:30 PM" />
-          </div>
+          
+          {longTermTasks.length === 0 ? (
+            <div className="text-center text-[#86868B] py-8">
+              暂无长期任务
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {longTermTasks.slice(0, 3).map(task => (
+                <div key={task.id} className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-medium text-[#1D1D1F]">{task.title}</h4>
+                    <span className="text-sm font-medium text-[#86868B]">
+                      {task.progress?.toFixed(0) ?? 0}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-[#F5F5F7] rounded-full h-2">
+                    <div 
+                      className="bg-black h-2 rounded-full transition-all duration-500"
+                      style={{ width: `${task.progress ?? 0}%` }}
+                    />
+                  </div>
+                  {task.description && (
+                    <p className="text-xs text-[#86868B]">{task.description}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </motion.div>
 
         <motion.div

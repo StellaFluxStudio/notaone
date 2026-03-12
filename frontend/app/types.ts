@@ -21,6 +21,8 @@ export interface TodoItem {
   priority: string
   scope: string
   due_date: string | null
+  parent_id: string | null
+  weight: number
   created_at: string
   updated_at: string
 }
