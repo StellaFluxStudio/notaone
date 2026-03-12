@@ -1,8 +1,8 @@
 'use client'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { motion } from 'framer-motion'
-import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench } from 'lucide-react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -18,6 +18,7 @@ import { SettingsPanel } from './components/SettingsPanel'
 export default function AppLayout() {
   const INACTIVITY_MS = 30 * 60 * 1000
   const [activeView, setActiveView] = useState<AppView>('home')
+  const [isChatOpen, setIsChatOpen] = useState(true)
   const [mounted, setMounted] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
@@ -225,14 +226,25 @@ export default function AppLayout() {
       </nav>
 
       {/* Main content area */}
-      <main className="flex-1 h-full overflow-y-auto z-10 px-8 py-10 md:px-16 scrollbar-hide relative">
+      <main className="flex-1 h-full overflow-y-auto z-10 px-8 py-10 md:px-16 scrollbar-hide relative transition-all duration-500">
+        {/* Toggle Chat Button */}
+        <div className="absolute top-8 right-8 z-50">
+          <button 
+            onClick={() => setIsChatOpen(!isChatOpen)}
+            className="w-10 h-10 rounded-full bg-white/50 backdrop-blur-md border border-[#E8E8ED] flex items-center justify-center text-[#1D1D1F] shadow-sm hover:bg-white transition-colors"
+          >
+            {isChatOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+          </button>
+        </div>
+
         <motion.div
           key={activeView}
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+          className="mt-6"
         >
-          {activeView === 'home'     && <HomePanel onOpenTodos={() => setActiveView('todos')} />}
+          {activeView === 'home'     && <HomePanel onOpenTodos={() => setActiveView('todos')} isChatOpen={isChatOpen} />}
           {activeView === 'todos'    && <TodosPanel />}
           {activeView === 'sessions' && (
             <SessionsPanel
@@ -246,13 +258,16 @@ export default function AppLayout() {
       </main>
 
       {/* Right: persistent Stella chat panel */}
-      <motion.aside
-        initial={{ x: 100, opacity: 0 }}
-        animate={{ x: 0, opacity: 1 }}
-        transition={{ duration: 1, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="w-[380px] p-6 z-20"
-      >
-        <div className="apple-glass w-full h-full rounded-[2rem] flex flex-col overflow-hidden">
+      <AnimatePresence>
+        {isChatOpen && (
+          <motion.aside
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: 380, opacity: 1 }}
+            exit={{ width: 0, opacity: 0 }}
+            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+            className="py-6 pr-6 z-20 flex-shrink-0 origin-right"
+          >
+            <div className="apple-glass w-full h-full rounded-[2rem] flex flex-col overflow-hidden w-[380px]">
           {/* Header */}
           <div className="px-6 py-6 pb-4 border-b border-black/5 flex items-center gap-3">
             <div className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center">
@@ -331,6 +346,8 @@ export default function AppLayout() {
           </div>
         </div>
       </motion.aside>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

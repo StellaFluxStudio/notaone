@@ -2,9 +2,9 @@ import { motion } from 'framer-motion'
 import { ArrowRight, Plus, Sparkles } from 'lucide-react'
 import { TodoRow } from './ui/TodoRow'
 
-export function HomePanel({ onOpenTodos }: { onOpenTodos: () => void }) {
+export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void, isChatOpen?: boolean }) {
   return (
-    <div className="max-w-5xl mx-auto flex flex-col gap-10">
+    <div className={`w-full mx-auto flex flex-col gap-10 transition-all duration-500`}>
       <motion.header
         initial={{ opacity: 0, y: 15 }}
         animate={{ opacity: 1, y: 0 }}
@@ -23,12 +23,12 @@ export function HomePanel({ onOpenTodos }: { onOpenTodos: () => void }) {
         </div>
       </motion.header>
 
-      <div className="grid grid-cols-12 gap-6 w-full">
+      <div className={`grid gap-6 w-full ${isChatOpen ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-12'}`}>
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
-          className="col-span-12 md:col-span-8 apple-card p-10 relative overflow-hidden flex flex-col justify-between"
+          className={`${isChatOpen ? 'col-span-1' : 'col-span-1 md:col-span-8'} apple-card p-10 relative overflow-hidden flex flex-col justify-between`}
         >
           <div className="absolute right-[-10%] bottom-[-10%] w-[50%] h-[150%] bg-gradient-to-tr from-[#E8E8ED] to-white transform -rotate-12 blur-3xl opacity-50 z-0 pointer-events-none" />
           <div className="relative z-10">
@@ -62,7 +62,7 @@ export function HomePanel({ onOpenTodos }: { onOpenTodos: () => void }) {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="col-span-12 md:col-span-4 apple-card p-8 flex flex-col justify-between"
+          className={`${isChatOpen ? 'col-span-1' : 'col-span-1 md:col-span-4'} apple-card p-8 flex flex-col justify-between`}
         >
           <div>
             <div className="text-[#86868B] font-medium mb-6">Knowledge Base</div>
@@ -82,7 +82,7 @@ export function HomePanel({ onOpenTodos }: { onOpenTodos: () => void }) {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
-          className="col-span-12 lg:col-span-7 apple-card p-10"
+          className={`${isChatOpen ? 'col-span-1' : 'col-span-1 lg:col-span-7'} apple-card p-10`}
         >
           <div className="flex justify-between items-center mb-8">
             <h3 className="text-xl font-medium text-[#1D1D1F]">Pending Tasks</h3>
@@ -106,7 +106,7 @@ export function HomePanel({ onOpenTodos }: { onOpenTodos: () => void }) {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 0.4, ease: [0.16, 1, 0.3, 1] }}
-          className="col-span-12 lg:col-span-5 apple-card p-10 flex flex-col items-center justify-center bg-black text-white relative"
+          className={`${isChatOpen ? 'col-span-1 hidden sm:flex' : 'col-span-1 lg:col-span-5 hidden lg:flex'} apple-card p-10 flex-col items-center justify-center bg-black text-white relative`}
         >
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.1)_0%,transparent_70%)] pointer-events-none" />
           <h3 className="font-serif text-3xl font-light mb-4 text-center z-10">Minimal. Powerful.</h3>
