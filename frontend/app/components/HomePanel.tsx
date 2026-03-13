@@ -1,31 +1,34 @@
 import { motion } from 'framer-motion'
-import { Activity, ArrowRight, Clock3, FolderKanban, Sparkles } from 'lucide-react'
+import { Activity, ArrowRight, Clock3, FolderKanban, Sparkles, TrendingUp, Code, Zap, GitCommit } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { TodoItem, WakapiAllTime, WakapiStats } from '../types'
+import { TodoItem, WakapiAllTime, WakapiStats, GiteaStats } from '../types'
 
 export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void, isChatOpen?: boolean }) {
   const [longTermTasks, setLongTermTasks] = useState<TodoItem[]>([])
   const [wakapiStats, setWakapiStats] = useState<WakapiStats | null>(null)
   const [wakapiAllTime, setWakapiAllTime] = useState<WakapiAllTime | null>(null)
+  const [giteaStats, setGiteaStats] = useState<GiteaStats | null>(null)
   const [wakapiError, setWakapiError] = useState<string>('')
 
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [items, stats, allTime] = await Promise.all([
+        const [items, stats, allTime, gitea] = await Promise.all([
           invoke<TodoItem[]>('list_todos', { status: null, scope: 'long_term' }),
           invoke<WakapiStats>('get_wakapi_stats', { range: 'last_7_days' }).catch(() => null),
           invoke<WakapiAllTime>('get_wakapi_all_time').catch(() => null),
+          invoke<GiteaStats>('get_gitea_stats').catch(() => null),
         ])
 
         setLongTermTasks(items.filter(t => !t.parent_id))
         setWakapiStats(stats)
         setWakapiAllTime(allTime)
+        setGiteaStats(gitea)
         setWakapiError(stats ? '' : '未连接 Wakapi')
       } catch (error) {
         console.error('Failed to load dashboard data:', error)
-        setWakapiError('Wakapi 数据暂不可用')
+        setWakapiError('数据暂不可用')
       }
     }
     loadData()
@@ -34,6 +37,17 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
   const topLanguage = wakapiStats?.data.languages?.[0]
   const topProject = wakapiStats?.data.projects?.[0]
   const aiCategory = wakapiStats?.data.categories?.find(item => item.name.toLowerCase().includes('ai'))
+  
+  // Calculate combined metrics
+  const codingHours = wakapiStats ? wakapiStats.data.total_seconds / 3600 : 0
+  const totalCodeLines = giteaStats ? giteaStats.total_additions_week + giteaStats.total_deletions_week : 0
+  const totalCommits = giteaStats?.total_commits_week || 0
+  
+  const linesPerHour = codingHours > 0 ? totalCodeLines / codingHours : 0
+  const commitsPerHour = codingHours > 0 ? totalCommits / codingHours : 0
+  const activeDaysMatch = giteaStats && wakapiStats ? 
+    Math.min(giteaStats.active_days_week / 7, 1) : 0
+  
   return (
     <div className={`w-full mx-auto flex flex-col gap-10 transition-all duration-500`}>
       <motion.header
@@ -176,6 +190,75 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
               : 'Add your Wakapi URL and API key in Settings to show real coding metrics here.'}
           </p>
         </motion.div>
+
+        {/* Combined Metrics: Wakapi + Gitea */}
+        {wakapiStats && giteaStats && (
+          <>
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.8, delay: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              className={`${isChatOpen ? 'col-span-1' : 'col-span-1 md:col-span-6'} apple-card p-8`}
+            >
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center">
+                  <TrendingUp size={20} className="text-white" />
+                </div>
+                <h3 className="text-xl font-medium">代码产出效率</h3>
+              </div>
+              <div className="space-y-4">
+                <div>
+                  <div className="text-5xl font-light font-serif mb-2">
+                    {linesPerHour > 0 ? linesPerHour.toFixed(0) : '--'}
+                  </div>
+                  <div className="text-sm text-[#86868B]">行代码 / 小时</div>
+                </div>
+                <div className="pt-4 border-t border-[#E8E8ED]">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-sm text-[#86868B]">本周编码</span>
+                    <span className="font-medium">{codingHours.toFixed(1)}h</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm text-[#86868B]">代码变更</span>
+                    <span className="font-medium">{totalCodeLines.toLocaleString()} 行</span>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.8, delay: 0.6, ease: [0.16, 1, 0.3, 1] }}
+              className={`${isChatOpen ? 'col-span-1' : 'col-span-1 md:col-span-6'} apple-card p-8`}
+            >
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-green-500 to-emerald-500 flex items-center justify-center">
+                  <GitCommit size={20} className="text-white" />
+                </div>
+                <h3 className="text-xl font-medium">提交效率</h3>
+              </div>
+              <div className="space-y-4">
+                <div>
+                  <div className="text-5xl font-light font-serif mb-2">
+                    {commitsPerHour > 0 ? commitsPerHour.toFixed(2) : '--'}
+                  </div>
+                  <div className="text-sm text-[#86868B]">提交 / 小时</div>
+                </div>
+                <div className="pt-4 border-t border-[#E8E8ED]">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-sm text-[#86868B]">本周提交</span>
+                    <span className="font-medium">{totalCommits} 次</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm text-[#86868B]">活跃天数</span>
+                    <span className="font-medium">{giteaStats.active_days_week} 天</span>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </>
+        )}
       </div>
     </div>
   )
