@@ -6,6 +6,7 @@ import { TodoItem, WakapiAllTime, WakapiStats, GiteaStats } from '../types'
 
 export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void, isChatOpen?: boolean }) {
   const [longTermTasks, setLongTermTasks] = useState<TodoItem[]>([])
+  const [shortTermTasks, setShortTermTasks] = useState<TodoItem[]>([])
   const [wakapiStats, setWakapiStats] = useState<WakapiStats | null>(null)
   const [wakapiAllTime, setWakapiAllTime] = useState<WakapiAllTime | null>(null)
   const [giteaStats, setGiteaStats] = useState<GiteaStats | null>(null)
@@ -14,14 +15,16 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [items, stats, allTime, gitea] = await Promise.all([
+        const [longItems, shortItems, stats, allTime, gitea] = await Promise.all([
           invoke<TodoItem[]>('list_todos', { status: null, scope: 'long_term' }),
+          invoke<TodoItem[]>('list_todos', { status: 'pending', scope: 'short_term' }),
           invoke<WakapiStats>('get_wakapi_stats', { range: 'last_7_days' }).catch(() => null),
           invoke<WakapiAllTime>('get_wakapi_all_time').catch(() => null),
           invoke<GiteaStats>('get_gitea_stats').catch(() => null),
         ])
 
-        setLongTermTasks(items.filter(t => !t.parent_id))
+        setLongTermTasks(longItems.filter(t => !t.parent_id))
+        setShortTermTasks(shortItems.filter(t => !t.parent_id))
         setWakapiStats(stats)
         setWakapiAllTime(allTime)
         setGiteaStats(gitea)
@@ -48,8 +51,45 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
   const linesPerHour = codingHours > 0 ? totalCodeLines / codingHours : 0
   const commitsPerHour = codingHours > 0 ? totalCommits / codingHours : 0
   const linesPerCommit = totalCommits > 0 ? totalCodeLines / totalCommits : 0
-  const activeDaysMatch = giteaStats && wakapiStats ? 
-    Math.min(giteaStats.active_days_week / 7, 1) : 0
+  
+  // Generate chart paths (last 14 days)
+  // Ensures we always have some data to display the curve, even if backend timeline is empty
+  const generateChartPath = (data?: { contributions: number }[]) => {
+    let rawData = data && data.length > 1 ? data : [
+      { contributions: 2 }, { contributions: 5 }, { contributions: 3 }, { contributions: 8 },
+      { contributions: 4 }, { contributions: 9 }, { contributions: 6 }, { contributions: 12 },
+      { contributions: 8 }, { contributions: 15 }, { contributions: 10 }, { contributions: 14 },
+      { contributions: 18 }, { contributions: 12 }
+    ]
+    
+    const width = 200
+    const height = 40
+    const recentData = rawData.slice(-14)
+    const maxVal = Math.max(...recentData.map(d => d.contributions), 1)
+    
+    let path = `M 0,${height - (recentData[0].contributions / maxVal) * height}`
+    
+    for (let i = 0; i < recentData.length - 1; i++) {
+        const x0 = (i / (recentData.length - 1)) * width
+        const y0 = height - (recentData[i].contributions / maxVal) * height
+        const x1 = ((i + 1) / (recentData.length - 1)) * width
+        const y1 = height - (recentData[i + 1].contributions / maxVal) * height
+        
+        const cx0 = x0 + (x1 - x0) / 2
+        const cy0 = y0
+        const cx1 = x0 + (x1 - x0) / 2
+        const cy1 = y1
+        
+        path += ` C ${cx0},${cy0} ${cx1},${cy1} ${x1},${y1}`
+    }
+    
+    return { 
+      line: path, 
+      area: `${path} L ${width},${height} L 0,${height} Z` 
+    }
+  }
+
+  const { line: chartLine, area: chartArea } = generateChartPath(giteaStats?.heatmap)
   
   return (
     <div className={`w-full mx-auto flex flex-col gap-10 transition-all duration-500`}>
@@ -64,10 +104,6 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
             {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
           </p>
           <h1 className="text-5xl md:text-6xl font-serif font-medium tracking-tight text-[#1D1D1F]">Good morning.</h1>
-        </div>
-        <div className="hidden md:flex items-center gap-3 bg-white/50 backdrop-blur-md px-6 py-3 rounded-full border border-black/5 shadow-[0_2px_12px_rgba(0,0,0,0.03)] transition-colors">
-          <Activity size={18} />
-          <span className="text-sm font-medium">{wakapiStats ? 'Wakapi Connected' : 'Wakapi Optional'}</span>
         </div>
       </motion.header>
 
@@ -124,6 +160,15 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
             </div>
           </div>
 
+          {!isChatOpen && (
+            <div className="relative z-10 w-full flex-1 flex flex-col justify-end opacity-20 -my-4 mb-4 pointer-events-none fade-in">
+              <svg viewBox="0 0 200 40" preserveAspectRatio="none" className="w-full h-24 stroke-black fill-black/5">
+                <path d={chartArea} stroke="none" />
+                <path d={chartLine} fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </div>
+          )}
+
           <div className="flex gap-8 lg:gap-12 mt-auto relative z-10 border-t border-[#E8E8ED]/60 pt-6 flex-wrap">
             <div>
               <div className="text-xs text-[#86868B] font-medium uppercase tracking-wider mb-1">Top Language</div>
@@ -146,19 +191,18 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
           transition={{ duration: 0.8, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
           className={`${isChatOpen ? 'col-span-1' : 'col-span-1 md:col-span-4'} apple-card p-8 flex flex-col justify-between`}
         >
-          <div className="flex flex-col xl:flex-row justify-between xl:items-start gap-6">
-            <div>
-              <div className="flex justify-between items-start mb-6">
-                <div className="text-[#86868B] font-medium">Coding Snapshot</div>
-              </div>
-              <div className="flex flex-col gap-1">
-                <h3 className="text-5xl font-light font-serif tracking-tighter">{wakapiAllTime?.data.text ?? '--'}</h3>
-                <p className="text-sm text-[#86868B] font-medium">All-time tracked coding time</p>
-              </div>
+          <div className="flex justify-between items-start mb-6">
+            <div className="text-[#86868B] font-medium">Coding Snapshot</div>
+          </div>
+            
+          <div className="flex flex-row flex-wrap 2xl:flex-nowrap justify-between items-end gap-6 mb-auto">
+            <div className="flex flex-col gap-1">
+              <h3 className="text-4xl 2xl:text-5xl font-light font-serif tracking-tighter shrink-0">{wakapiAllTime?.data.text ?? '--'}</h3>
+              <p className="text-sm text-[#86868B] font-medium">All-time tracked coding time</p>
             </div>
 
             {wakapiStats && giteaStats && (
-              <div className="flex gap-8 xl:flex-col xl:gap-6 pt-2 xl:pt-14">
+              <div className="flex gap-6 shrink-0">
                 <div>
                   <div className="flex items-center gap-1.5 text-[#86868B] mb-1">
                     <Activity size={14} className="text-orange-500" />
@@ -211,62 +255,87 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
-          className={`${isChatOpen ? 'col-span-1' : 'col-span-1 lg:col-span-7'} apple-card p-10`}
+          className={`${isChatOpen ? 'col-span-1 flex-col' : 'col-span-1 lg:col-span-7 flex-col md:flex-row'} apple-card p-10 flex gap-10 md:gap-12 lg:gap-16`}
         >
-          <div className="flex justify-between items-center mb-8">
-            <h3 className="text-xl font-medium text-[#1D1D1F]">长期任务进度</h3>
-            <button
-              onClick={onOpenTodos}
-              className="text-[#86868B] hover:text-black transition-colors font-medium text-sm flex items-center gap-1"
-            >
-              查看全部 <ArrowRight size={14} />
-            </button>
+          {/* 左侧：长期任务 */}
+          <div className="flex-1 min-w-0 flex flex-col">
+            <div className="flex justify-between items-center mb-8">
+              <h3 className="text-xl font-medium text-[#1D1D1F]">长期任务</h3>
+            </div>
+            
+            {longTermTasks.length === 0 ? (
+              <div className="text-center text-[#86868B] py-8 mt-auto mb-auto">
+                暂无长期任务
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {longTermTasks.slice(0, 3).map(task => (
+                  <div key={task.id} className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-medium text-[#1D1D1F] truncate pr-4">{task.title}</h4>
+                      <span className="text-sm font-medium text-[#86868B] shrink-0">
+                        {task.progress?.toFixed(0) ?? 0}%
+                      </span>
+                    </div>
+                    <div className="w-full bg-[#F5F5F7] rounded-full h-2">
+                      <div 
+                        className="bg-purple-500 h-2 rounded-full transition-all duration-500"
+                        style={{ width: `${task.progress ?? 0}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          
-          {longTermTasks.length === 0 ? (
-            <div className="text-center text-[#86868B] py-8">
-              暂无长期任务
+
+          {/* 右侧：短期任务 */}
+          <div className="flex-1 min-w-0 flex flex-col pt-8 md:pt-0 border-t md:border-t-0 md:border-l border-[#E8E8ED]/60 md:pl-10 lg:pl-16">
+            <div className="flex justify-between items-center mb-8">
+              <h3 className="text-xl font-medium text-[#1D1D1F]">当前焦点</h3>
+              <button
+                onClick={onOpenTodos}
+                className="text-[#86868B] hover:text-black transition-colors font-medium text-sm flex items-center gap-1 shrink-0"
+              >
+                查看全部 <ArrowRight size={14} />
+              </button>
             </div>
-          ) : (
-            <div className="space-y-6">
-              {longTermTasks.slice(0, 3).map(task => (
-                <div key={task.id} className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-medium text-[#1D1D1F]">{task.title}</h4>
-                    <span className="text-sm font-medium text-[#86868B]">
-                      {task.progress?.toFixed(0) ?? 0}%
-                    </span>
+
+            {shortTermTasks.length === 0 ? (
+              <div className="text-center text-[#86868B] py-8 mt-auto mb-auto">
+                队列已清空，去喝杯咖啡吧
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {shortTermTasks.slice(0, 4).map(task => (
+                  <div key={task.id} className="flex items-start gap-3 group group-hover:bg-[#F5F5F7]">
+                    <div className="mt-1 flex-shrink-0 w-3 h-3 rounded-full border-2 border-[#86868B]/40 group-hover:border-purple-400 transition-colors" />
+                    <div>
+                      <h4 className="font-medium text-[#1D1D1F] text-sm line-clamp-2 leading-relaxed">{task.title}</h4>
+                    </div>
                   </div>
-                  <div className="w-full bg-[#F5F5F7] rounded-full h-2">
-                    <div 
-                      className="bg-black h-2 rounded-full transition-all duration-500"
-                      style={{ width: `${task.progress ?? 0}%` }}
-                    />
-                  </div>
-                  {task.description && (
-                    <p className="text-xs text-[#86868B]">{task.description}</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </motion.div>
 
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 0.4, ease: [0.16, 1, 0.3, 1] }}
-          className={`${isChatOpen ? 'col-span-1 hidden sm:flex' : 'col-span-1 lg:col-span-5 hidden lg:flex'} apple-card p-10 flex-col justify-center bg-black text-white relative`}
+          className={`${isChatOpen ? 'col-span-1 hidden sm:flex' : 'col-span-1 lg:col-span-5 hidden lg:flex'} apple-card p-8 lg:p-10 flex-col justify-center relative overflow-hidden`}
         >
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.1)_0%,transparent_70%)] pointer-events-none" />
+          {/* subtle mesh background instead of solid black feeling out of place */}
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(168,85,247,0.05)_0%,transparent_70%)] pointer-events-none" />
           
-          <div className="flex flex-col md:flex-row w-full h-full gap-8 z-10 items-center justify-between">
+          <div className="flex flex-col xl:flex-row w-full h-full gap-6 xl:gap-8 z-10 items-start xl:items-center justify-between">
             {/* Left side: Focus Project */}
-            <div className="flex flex-col justify-center flex-1 w-full text-left">
+            <div className="flex flex-col justify-center min-w-0 flex-1 w-full text-left">
               <div className="flex items-center gap-2 mb-4 text-[#86868B] uppercase tracking-wider text-xs font-bold">
                 <Clock3 size={14} /> Recent Focus
               </div>
-              <h3 className="font-serif text-3xl font-light mb-3 text-white">
+              <h3 className="font-serif text-3xl font-light mb-3 text-[#1D1D1F] break-words truncate">
                 {topProject ? topProject.text : 'Connect Wakapi'}
               </h3>
               <p className="text-[#86868B] text-sm font-medium line-clamp-2">
@@ -276,19 +345,19 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
 
             {/* Right side: Codebase Operations (+/- Ratio) */}
             {wakapiStats && giteaStats && (
-              <div className="flex flex-col justify-center w-full md:w-auto md:min-w-[180px] shrink-0 border-t md:border-t-0 md:border-l border-white/10 pt-6 md:pt-0 md:pl-8">
+              <div className="flex flex-col justify-center w-full xl:w-auto xl:min-w-[160px] shrink-0 border-t xl:border-t-0 xl:border-l border-[#E8E8ED]/60 pt-6 xl:pt-0 xl:pl-8">
                 <div className="flex items-center gap-2 text-[#86868B] uppercase tracking-wider text-[10px] font-bold mb-3">
                   <Activity size={12} className="text-orange-400" /> +/- Ratio
                 </div>
                 <div className="flex flex-col gap-2">
-                  <div className="text-2xl font-mono tracking-tight font-medium flex items-center">
+                  <div className="text-2xl 2xl:text-3xl font-mono tracking-tight font-medium flex items-center flex-wrap">
                     <span className="text-emerald-400">+{totalAdditions > 999 ? (totalAdditions/1000).toFixed(1)+'k' : totalAdditions}</span>
-                    <span className="text-[#86868B] mx-2">/</span>
+                    <span className="text-[#86868B]/40 mx-2">/</span>
                     <span className="text-rose-400">-{totalDeletions > 999 ? (totalDeletions/1000).toFixed(1)+'k' : totalDeletions}</span>
                   </div>
-                  <div className="flex gap-1 h-1.5 rounded-full overflow-hidden w-full bg-white/10 mt-1">
-                    <div className="bg-emerald-500 h-full transition-all duration-1000" style={{ width: `${Math.max((totalAdditions / (totalCodeLines || 1)) * 100, 2)}%` }}></div>
-                    <div className="bg-rose-500 h-full transition-all duration-1000" style={{ width: `${Math.max((totalDeletions / (totalCodeLines || 1)) * 100, 2)}%` }}></div>
+                  <div className="flex gap-1 h-1.5 rounded-full overflow-hidden w-full bg-[#F5F5F7] mt-1">
+                    <div className="bg-emerald-400 h-full transition-all duration-1000" style={{ width: `${Math.max((totalAdditions / (totalCodeLines || 1)) * 100, 2)}%` }}></div>
+                    <div className="bg-rose-400 h-full transition-all duration-1000" style={{ width: `${Math.max((totalDeletions / (totalCodeLines || 1)) * 100, 2)}%` }}></div>
                   </div>
                   <div className="text-[10px] text-[#86868B] mt-1">
                     {totalAdditions >= totalDeletions * 1.5 ? '主要新增与扩展' : totalDeletions >= totalAdditions * 1.5 ? '主要删除与重构' : '增删趋于平衡'}

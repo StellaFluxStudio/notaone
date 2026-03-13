@@ -635,7 +635,11 @@ impl Database {
 
     pub fn delete_todo(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM todos WHERE id = ?1", [id])?;
+        conn.execute("DELETE FROM todos WHERE parent_id = ?1", [id])?;
+        let deleted = conn.execute("DELETE FROM todos WHERE id = ?1", [id])?;
+        if deleted == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
         Ok(())
     }
 

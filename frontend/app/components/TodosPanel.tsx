@@ -23,6 +23,7 @@ export function TodosPanel() {
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [scopeFilter, setScopeFilter] = useState<string>('all')
   const [expandedTasks, setExpandedTasks] = useState<Set<string>>(new Set())
+  const [message, setMessage] = useState<string>('')
 
   const loadTodos = useCallback(async () => {
     try {
@@ -72,11 +73,18 @@ export function TodosPanel() {
   }
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('确定要删除该任务吗？')) return
     try {
       await invoke('delete_todo', { id })
+      setTodos(prev => prev.filter(todo => todo.id !== id && todo.parent_id !== id))
+      setExpandedTasks(prev => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+      setMessage('删除成功')
       await loadTodos()
     } catch (error) {
+      setMessage(`删除失败: ${error}`)
       console.error('删除 TODO 失败:', error)
     }
   }
@@ -106,6 +114,13 @@ export function TodosPanel() {
           <div className="h-4 w-[1px] bg-[#E8E8ED]"></div>
           <p className="flex items-center gap-1"><BarChart3 size={14} /> 完成度: {totalTasksCount > 0 ? Math.round((completedTasksCount / totalTasksCount) * 100) : 0}% ({completedTasksCount}/{totalTasksCount})</p>
         </div>
+        {message && (
+          <div className={`mt-4 inline-flex items-center rounded-full px-4 py-2 text-sm font-medium ${
+            message.includes('成功') ? 'bg-green-50 text-green-700 border border-green-100' : 'bg-red-50 text-red-700 border border-red-100'
+          }`}>
+            {message}
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col gap-6">
@@ -241,7 +256,12 @@ export function TodosPanel() {
                       <option value="cancelled">已取消</option>
                     </select>
                     <button
-                      onClick={() => handleDelete(todo.id)}
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        handleDelete(todo.id)
+                      }}
                       className="p-1.5 rounded-lg text-[#86868B] hover:text-red-500 hover:bg-red-50 transition-colors"
                       title="删除任务"
                     >
@@ -292,7 +312,12 @@ export function TodosPanel() {
                                 <option value="cancelled">取消</option>
                               </select>
                               <button
-                                onClick={() => handleDelete(subtask.id)}
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault()
+                                  e.stopPropagation()
+                                  handleDelete(subtask.id)
+                                }}
                                 className="p-1 text-[#86868B] hover:text-red-500 transition-colors"
                               >
                                 <Trash2 size={14} />
