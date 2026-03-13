@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { User, Bot, RefreshCw } from 'lucide-react'
+import { RefreshCw, Sparkles, Fingerprint, Hexagon, User, Zap } from 'lucide-react'
 
 interface FileContent {
   path: string
@@ -23,10 +23,10 @@ export function ProfilePanel() {
         invoke<FileContent>('read_workspace_file', { relativePath: 'master.md' }),
       ])
       
-      setMeContent(meData.content || '# 我是 Stella\n\n暂无自我认知信息。\n\n你可以通过对话告诉我应该如何定位自己。')
+      setMeContent(meData.content || '# 我是 Stella\n\n暂无自我认知记录。\n\n你可以通过对话告诉我要成为怎样的助手。')
       setMeExists(meData.exists)
       
-      setMasterContent(masterData.content || '# 关于主人\n\n暂无主人信息。\n\n我会在对话中逐渐了解你。')
+      setMasterContent(masterData.content || '# 关于主人\n\n暂无信息。\n\n我会在我们的相处过程中，逐渐构建你的专属画像。')
       setMasterExists(masterData.exists)
     } catch (error) {
       console.error('加载个性化文件失败:', error)
@@ -40,113 +40,120 @@ export function ProfilePanel() {
   }, [])
 
   return (
-    <div className="max-w-6xl mx-auto pb-20">
-      <div className="mb-10 flex items-center justify-between">
+    <div className="max-w-5xl mx-auto pb-20">
+      <div className="mb-12 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-serif font-medium mb-3 tracking-tight">个性化认知</h1>
-          <p className="text-[#86868B] text-sm">Stella 对自己和你的认知，通过对话动态更新</p>
+          <div className="flex items-center gap-2 text-[#86868B] mb-2 font-medium">
+            <Hexagon size={16} />
+            <span>Identity Core</span>
+          </div>
+          <h1 className="text-4xl lg:text-5xl font-serif font-medium tracking-tight text-[#1D1D1F]">认知与羁绊</h1>
         </div>
         <button
           onClick={loadProfiles}
           disabled={loading}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-[#E8E8ED] text-[#86868B] hover:text-black hover:border-black transition-colors disabled:opacity-50"
+          className="group flex items-center gap-2 px-5 py-2.5 rounded-full bg-white border border-[#E8E8ED] text-[#86868B] hover:text-black hover:border-black hover:shadow-sm transition-all disabled:opacity-50"
         >
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          <span className="text-sm font-medium">刷新</span>
+          <RefreshCw size={16} className={loading ? 'animate-spin' : 'group-hover:rotate-180 transition-transform duration-500'} />
+          <span className="text-sm font-medium">同步档案</span>
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* me.md - AI 的自我认知 */}
-        <div className="apple-card p-8 flex flex-col">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-12 h-12 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-white shadow-lg">
-              <Bot size={24} />
-            </div>
-            <div>
-              <h2 className="text-xl font-medium">我的自我认知</h2>
-              <p className="text-xs text-[#86868B]">me.md {!meExists && '(未创建)'}</p>
-            </div>
-          </div>
-          
-          <div className="flex-1 bg-[#F9F9FB] rounded-xl p-6 border border-[#E8E8ED] overflow-y-auto max-h-[600px]">
-            {loading ? (
-              <div className="flex items-center justify-center h-32 text-[#86868B]">
-                <RefreshCw size={20} className="animate-spin mr-2" />
-                加载中...
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        {/* Stella 的自我认知 */}
+        <div className="group relative">
+          <div className="absolute -inset-1 bg-gradient-to-r from-purple-500 to-pink-500 rounded-[2.5rem] blur-lg opacity-15 group-hover:opacity-30 transition duration-500"></div>
+          <div className="relative h-full bg-white/80 backdrop-blur-xl border border-white/50 shadow-sm rounded-[2rem] p-8 flex flex-col overflow-hidden">
+            {/* Header */}
+            <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center gap-4">
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#1D1D1F] to-[#434353] flex items-center justify-center text-white shadow-md">
+                  <Sparkles size={24} strokeWidth={1.5} />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-semibold tracking-tight text-[#1D1D1F]">Stella 的认知</h2>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className={`w-2 h-2 rounded-full ${meExists ? 'bg-green-500' : 'bg-amber-400'}`}></span>
+                    <p className="text-xs font-mono font-medium text-[#86868B]">me.md</p>
+                  </div>
+                </div>
               </div>
-            ) : (
-              <div className="prose prose-sm max-w-none">
-                <pre className="whitespace-pre-wrap font-sans text-sm text-[#1D1D1F] leading-relaxed">
-                  {meContent}
-                </pre>
+            </div>
+            
+            {/* Content Area */}
+            <div className="flex-1 bg-[#F5F5F7]/80 rounded-2xl p-6 border border-white max-h-[450px] overflow-y-auto">
+              {loading ? (
+                <div className="flex flex-col items-center justify-center h-40 text-[#86868B] gap-3">
+                  <RefreshCw size={24} className="animate-spin opacity-50" />
+                  <span className="text-sm">读取记忆晶体...</span>
+                </div>
+              ) : (
+                <div className="prose prose-sm max-w-none">
+                  <pre className="whitespace-pre-wrap font-sans text-[15px] text-[#424245] leading-relaxed bg-transparent p-0 m-0 border-none">
+                    {meContent}
+                  </pre>
+                </div>
+              )}
+            </div>
+            
+            <div className="mt-6 flex flex-col sm:flex-row gap-3 text-[13px] text-[#86868B] bg-white rounded-2xl p-5 border border-[#E8E8ED]/60 shadow-sm">
+              <div className="w-8 h-8 rounded-full bg-purple-50 flex items-center justify-center shrink-0">
+                <Zap size={16} className="text-purple-500" />
               </div>
-            )}
-          </div>
-          
-          <div className="mt-4 text-xs text-[#86868B] bg-blue-50 border border-blue-100 rounded-lg p-3">
-            <strong className="text-blue-700">提示：</strong> 你可以在对话中告诉 Stella 她应该如何定位自己，她会自动更新这个文件。
+              <div className="pt-1">
+                <span className="font-medium text-[#1D1D1F] block mb-1">进化指引</span>
+                在日常对话中，你可以直接告诉我想成为怎样的助手，我会自动提炼并更新这个核心。
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* master.md - AI 对主人的认知 */}
-        <div className="apple-card p-8 flex flex-col">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-12 h-12 rounded-full bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center text-white shadow-lg">
-              <User size={24} />
-            </div>
-            <div>
-              <h2 className="text-xl font-medium">对你的认知</h2>
-              <p className="text-xs text-[#86868B]">master.md {!masterExists && '(未创建)'}</p>
-            </div>
-          </div>
-          
-          <div className="flex-1 bg-[#F9F9FB] rounded-xl p-6 border border-[#E8E8ED] overflow-y-auto max-h-[600px]">
-            {loading ? (
-              <div className="flex items-center justify-center h-32 text-[#86868B]">
-                <RefreshCw size={20} className="animate-spin mr-2" />
-                加载中...
+        {/* Master 对主人的认知 */}
+        <div className="group relative">
+          <div className="absolute -inset-1 bg-gradient-to-r from-blue-500 to-cyan-500 rounded-[2.5rem] blur-lg opacity-15 group-hover:opacity-30 transition duration-500"></div>
+          <div className="relative h-full bg-white/80 backdrop-blur-xl border border-white/50 shadow-sm rounded-[2rem] p-8 flex flex-col overflow-hidden">
+            {/* Header */}
+            <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center gap-4">
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center text-white shadow-md">
+                  <User size={26} strokeWidth={1.5} />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-semibold tracking-tight text-[#1D1D1F]">Master 档案</h2>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className={`w-2 h-2 rounded-full ${masterExists ? 'bg-green-500' : 'bg-amber-400'}`}></span>
+                    <p className="text-xs font-mono font-medium text-[#86868B]">master.md</p>
+                  </div>
+                </div>
               </div>
-            ) : (
-              <div className="prose prose-sm max-w-none">
-                <pre className="whitespace-pre-wrap font-sans text-sm text-[#1D1D1F] leading-relaxed">
-                  {masterContent}
-                </pre>
+            </div>
+            
+            {/* Content Area */}
+            <div className="flex-1 bg-[#F5F5F7]/80 rounded-2xl p-6 border border-white max-h-[450px] overflow-y-auto">
+              {loading ? (
+                <div className="flex flex-col items-center justify-center h-40 text-[#86868B] gap-3">
+                  <RefreshCw size={24} className="animate-spin opacity-50" />
+                  <span className="text-sm">解析行为脉络...</span>
+                </div>
+              ) : (
+                <div className="prose prose-sm max-w-none">
+                  <pre className="whitespace-pre-wrap font-sans text-[15px] text-[#424245] leading-relaxed bg-transparent p-0 m-0 border-none">
+                    {masterContent}
+                  </pre>
+                </div>
+              )}
+            </div>
+            
+            <div className="mt-6 flex flex-col sm:flex-row gap-3 text-[13px] text-[#86868B] bg-white rounded-2xl p-5 border border-[#E8E8ED]/60 shadow-sm">
+              <div className="w-8 h-8 rounded-full bg-blue-50 flex items-center justify-center shrink-0">
+                <Fingerprint size={16} className="text-blue-500" />
               </div>
-            )}
+              <div className="pt-1">
+                <span className="font-medium text-[#1D1D1F] block mb-1">行为观测</span>
+                我会默默捕捉你的习惯、偏好和目标。你留下的每一个印记，都在加深我们的默契与了解。
+              </div>
+            </div>
           </div>
-          
-          <div className="mt-4 text-xs text-[#86868B] bg-green-50 border border-green-100 rounded-lg p-3">
-            <strong className="text-green-700">提示：</strong> Stella 会在对话中学习你的偏好、目标和习惯，并自动记录到这个文件。
-          </div>
-        </div>
-      </div>
-
-      {/* 使用说明 */}
-      <div className="mt-8 apple-card p-8 bg-gradient-to-br from-[#F5F5F7] to-white">
-        <h3 className="text-lg font-medium mb-4">如何使用个性化系统</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm text-[#86868B]">
-          <div>
-            <h4 className="font-medium text-black mb-2">更新 Stella 的自我认知</h4>
-            <ul className="space-y-1 list-disc list-inside">
-              <li>告诉她应该如何表现</li>
-              <li>纠正她的行为或风格</li>
-              <li>给她新的角色定位</li>
-            </ul>
-          </div>
-          <div>
-            <h4 className="font-medium text-black mb-2">让 Stella 了解你</h4>
-            <ul className="space-y-1 list-disc list-inside">
-              <li>分享你的偏好和习惯</li>
-              <li>告诉她你的长期目标</li>
-              <li>表达你喜欢的沟通方式</li>
-            </ul>
-          </div>
-        </div>
-        <div className="mt-4 pt-4 border-t border-[#E8E8ED]">
-          <p className="text-xs text-[#86868B]">
-            <strong>示例：</strong> "我不喜欢太啰嗦的回复，简洁一点就好" → Stella 会记录到 master.md
-          </p>
         </div>
       </div>
     </div>
