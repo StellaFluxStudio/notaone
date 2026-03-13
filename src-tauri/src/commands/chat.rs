@@ -774,6 +774,8 @@ pub async fn send_message(
                             for tool in skill_tools {
                                 if let Some(tool_name) = tool.as_str() {
                                     if let Some(tool_def) = get_tool_definition(tool_name) {
+                                        eprintln!("DEBUG: Registering tool: {}", tool_name);
+                                        eprintln!("DEBUG: Tool definition: {:?}", serde_json::to_string(&tool_def).unwrap_or_default());
                                         tools.push(tool_def);
                                     }
                                 }

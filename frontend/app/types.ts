@@ -23,6 +23,7 @@ export interface TodoItem {
   due_date: string | null
   parent_id: string | null
   weight: number
+  progress?: number
   created_at: string
   updated_at: string
 }
