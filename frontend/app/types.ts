@@ -53,4 +53,4 @@ export interface SkillItem {
   tools?: string[]
 }
 
-export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings'
+export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile'

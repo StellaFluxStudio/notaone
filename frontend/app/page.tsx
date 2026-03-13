@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen } from 'lucide-react'
+import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -14,6 +14,7 @@ import { TodosPanel } from './components/TodosPanel'
 import { SessionsPanel } from './components/SessionsPanel'
 import { SkillsPanel } from './components/SkillsPanel'
 import { SettingsPanel } from './components/SettingsPanel'
+import { ProfilePanel } from './components/ProfilePanel'
 
 export default function AppLayout() {
   const INACTIVITY_MS = 30 * 60 * 1000
@@ -218,6 +219,7 @@ export default function AppLayout() {
         </div>
         <div className="flex flex-col gap-8 w-full items-center flex-1">
           <NavItem active={activeView === 'home'}     icon={<LayoutGrid size={22} />} onClick={() => setActiveView('home')} />
+          <NavItem active={activeView === 'profile'}  icon={<User size={22} />}       onClick={() => setActiveView('profile')} />
           <NavItem active={activeView === 'skills'}   icon={<Wrench size={22} />}     onClick={() => setActiveView('skills')} />
           <NavItem active={activeView === 'todos'}    icon={<Box size={22} />}         onClick={() => setActiveView('todos')} />
           <NavItem active={activeView === 'sessions'} icon={<MessagesSquare size={22} />} onClick={() => setActiveView('sessions')} />
@@ -245,6 +247,7 @@ export default function AppLayout() {
           className="mt-6"
         >
           {activeView === 'home'     && <HomePanel onOpenTodos={() => setActiveView('todos')} isChatOpen={isChatOpen} />}
+          {activeView === 'profile'  && <ProfilePanel />}
           {activeView === 'todos'    && <TodosPanel />}
           {activeView === 'sessions' && (
             <SessionsPanel

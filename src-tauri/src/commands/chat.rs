@@ -320,6 +320,53 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
                 }),
             },
         }),
+        "file_read" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "file_read".to_string(),
+                description: "读取工作区 .pi 目录下的文件内容".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "相对于 .pi 目录的文件路径，如 'master.md' 或 'me.md'" }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "file_write" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "file_write".to_string(),
+                description: "写入内容到工作区 .pi 目录下的文件（完全覆盖）".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "相对于 .pi 目录的文件路径" },
+                        "content": { "type": "string", "description": "要写入的内容" }
+                    },
+                    "required": ["path", "content"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "file_append" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "file_append".to_string(),
+                description: "追加内容到工作区 .pi 目录下的文件末尾".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "相对于 .pi 目录的文件路径" },
+                        "content": { "type": "string", "description": "要追加的内容" }
+                    },
+                    "required": ["path", "content"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
         _ => None,
     }
 }
@@ -620,6 +667,85 @@ async fn execute_tool_call(
 
             let _ = app.emit("todo-changed", json!({ "action": "deleted", "id": id }));
             Ok(json!({ "ok": true }))
+        }
+        "file_read" => {
+            let path = arg_string(&args, "path").ok_or_else(|| "file_read 缺少 path".to_string())?;
+            
+            let workspace = state.workspace_dir.lock().unwrap().clone();
+            let file_path = workspace.join(".pi").join(&path);
+            
+            if !file_path.exists() {
+                return Ok(json!({
+                    "ok": true,
+                    "exists": false,
+                    "content": "",
+                    "message": "文件不存在"
+                }));
+            }
+            
+            let content = std::fs::read_to_string(&file_path)
+                .map_err(|e| format!("读取文件失败: {}", e))?;
+            
+            Ok(json!({
+                "ok": true,
+                "exists": true,
+                "content": content,
+                "path": file_path.to_string_lossy()
+            }))
+        }
+        "file_write" => {
+            let path = arg_string(&args, "path").ok_or_else(|| "file_write 缺少 path".to_string())?;
+            let content = arg_string(&args, "content").ok_or_else(|| "file_write 缺少 content".to_string())?;
+            
+            let workspace = state.workspace_dir.lock().unwrap().clone();
+            let file_path = workspace.join(".pi").join(&path);
+            
+            if let Some(parent) = file_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("创建目录失败: {}", e))?;
+            }
+            
+            std::fs::write(&file_path, &content)
+                .map_err(|e| format!("写入文件失败: {}", e))?;
+            
+            Ok(json!({
+                "ok": true,
+                "path": file_path.to_string_lossy(),
+                "bytes_written": content.len()
+            }))
+        }
+        "file_append" => {
+            let path = arg_string(&args, "path").ok_or_else(|| "file_append 缺少 path".to_string())?;
+            let content = arg_string(&args, "content").ok_or_else(|| "file_append 缺少 content".to_string())?;
+            
+            let workspace = state.workspace_dir.lock().unwrap().clone();
+            let file_path = workspace.join(".pi").join(&path);
+            
+            if let Some(parent) = file_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("创建目录失败: {}", e))?;
+            }
+            
+            let mut existing = if file_path.exists() {
+                std::fs::read_to_string(&file_path)
+                    .map_err(|e| format!("读取文件失败: {}", e))?
+            } else {
+                String::new()
+            };
+            
+            if !existing.is_empty() && !existing.ends_with('\n') {
+                existing.push('\n');
+            }
+            existing.push_str(&content);
+            
+            std::fs::write(&file_path, &existing)
+                .map_err(|e| format!("写入文件失败: {}", e))?;
+            
+            Ok(json!({
+                "ok": true,
+                "path": file_path.to_string_lossy(),
+                "total_bytes": existing.len()
+            }))
         }
         _ => Err(format!("未知工具: {}", name)),
     }

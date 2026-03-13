@@ -8,19 +8,26 @@ use crate::workspace::skills_dir;
 // ── Default skill content (embedded at compile time) ─────────────────────────
 
 const TODO_MANAGER_SKILL: &str = include_str!("../../skills-default/todo-manager/SKILL.md");
+const PROFILE_SKILL: &str = include_str!("../../skills-default/profile/SKILL.md");
 const SUPPORTED_TOOLS: &[&str] = &[
     "todo_create",
     "todo_list",
     "todo_update_status",
     "todo_update",
     "todo_delete",
+    "file_read",
+    "file_write",
+    "file_append",
 ];
 
 /// Write built-in skills into the workspace if they don't exist yet.
 /// This is called once on startup so users have working skills out of the box.
 pub fn ensure_default_skills(workspace: &Path) {
     let base = skills_dir(workspace);
-    let defaults = [("todo-manager", TODO_MANAGER_SKILL)];
+    let defaults = [
+        ("todo-manager", TODO_MANAGER_SKILL),
+        ("profile", PROFILE_SKILL),
+    ];
 
     for (name, content) in defaults {
         let folder = base.join(name);

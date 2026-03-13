@@ -20,6 +20,7 @@ use commands::{
     config::{save_config, get_config},
     todos::{create_todo, list_todos, update_todo_status, update_todo, delete_todo},
     chat::{create_session, get_session, list_sessions, get_messages, send_message},
+    files::{read_workspace_file, write_workspace_file, append_workspace_file, delete_workspace_file, list_workspace_files},
 };
 use database::Database;
 
@@ -71,6 +72,12 @@ fn main() {
             update_todo_status,
             update_todo,
             delete_todo,
+            // Files
+            read_workspace_file,
+            write_workspace_file,
+            append_workspace_file,
+            delete_workspace_file,
+            list_workspace_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
