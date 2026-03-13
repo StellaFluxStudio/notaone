@@ -229,6 +229,66 @@ fn base_tool_definitions() -> Vec<ToolDefinition> {
     ]
 }
 
+fn register_tool_if_missing(tools: &mut Vec<ToolDefinition>, tool_name: &str) {
+    if tools.iter().any(|tool| tool.function.name == tool_name) {
+        return;
+    }
+
+    if let Some(tool_def) = get_tool_definition(tool_name) {
+        tools.push(tool_def);
+    }
+}
+
+fn extract_loaded_skill_name(content: &str) -> Option<String> {
+    content
+        .strip_prefix("Loaded skill: ")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn restore_session_skills(
+    workspace: &std::path::Path,
+    history: &[ChatMessage],
+    tools: &mut Vec<ToolDefinition>,
+) -> (Option<String>, Vec<String>) {
+    // Single-active mode: only restore the LAST activated skill
+    let mut last_active_skill: Option<String> = None;
+
+    for message in history {
+        if message.role != "meta_skill" {
+            continue;
+        }
+
+        if let Some(skill_name) = extract_loaded_skill_name(&message.content) {
+            last_active_skill = Some(skill_name);
+        }
+    }
+
+    let Some(skill_name) = last_active_skill else {
+        return (None, Vec::new());
+    };
+
+    match load_skill_by_name(workspace, &skill_name) {
+        Ok((body, skill_tools)) => {
+            let mut skill_prompts = Vec::new();
+
+            if !body.trim().is_empty() {
+                skill_prompts.push(format!("## Skill: {}\n{}", skill_name, body));
+            }
+
+            for tool_name in skill_tools {
+                register_tool_if_missing(tools, &tool_name);
+            }
+
+            (Some(skill_name), skill_prompts)
+        }
+        Err(err) => {
+            eprintln!("DEBUG: Failed to restore skill '{}': {}", skill_name, err);
+            (None, Vec::new())
+        }
+    }
+}
+
 fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
     match tool_name {
         "todo_create" => Some(ToolDefinition {
@@ -796,15 +856,17 @@ pub async fn send_message(
 
     let workspace = state.workspace_dir.lock().unwrap().clone();
 
-    // Start with only base tools (skill_list and skill_load)
+    // Start with base tools, then restore skills previously activated in this session.
     let mut tools = base_tool_definitions();
-    let mut loaded_skills: Vec<String> = Vec::new();
-    let mut skill_prompts: Vec<String> = Vec::new();
 
     let history = {
         let db = state.db.lock().unwrap();
         db.get_messages(&session_id).map_err(|e| e.to_string())?
     };
+
+    let (mut active_skill, restored_skill_prompts) =
+        restore_session_skills(&workspace, &history, &mut tools);
+    let mut skill_prompts: Vec<String> = Vec::new();
 
     let mut api_messages: Vec<ApiMessage> = Vec::new();
     
@@ -848,19 +910,25 @@ pub async fn send_message(
     
     system_prompt.push_str(
         "IMPORTANT RULES:\n\
-        1. You start with only two tools: skill_list and skill_load\n\
+        1. New sessions start with only two tools: skill_list and skill_load\n\
         2. To use any other tools (like todo_create, todo_list, etc.), you MUST first:\n\
            - Call skill_load with the skill name to activate its tools\n\
            - After loading, immediately call the required tool in the SAME response if possible, or in the next iteration\n\
-        3. Do NOT output explanatory text when loading skills - just load and use them\n\
-        4. Only provide a final text response after all tool operations are complete\n\
+        3. You can call multiple tools in sequence - just keep calling tools until the task is complete\n\
+        4. When all tool operations are done, provide a final text response to the user\n\
         5. When you learn new information about yourself or the user, update me.md or master.md using file_write/file_append\n\n\
         Example workflow:\n\
         User: \"Create a todo for me\"\n\
         Step 1: Call skill_load(\"todo-manager\")\n\
-        Step 2: Call todo_create(...)\n\
-        Step 3: Provide final response to user"
+         Step 2: Call todo_create(...)\n\
+         Step 3: Provide final response to user"
     );
+
+    if let Some(ref skill_name) = active_skill {
+        system_prompt.push_str("\n\nCURRENT ACTIVE SKILL: ");
+        system_prompt.push_str(skill_name);
+        system_prompt.push_str("\n(Loading a new skill will replace the current one)\n");
+    }
     
     // Add system prompt explaining skill loading mechanism
     api_messages.push(ApiMessage {
@@ -869,6 +937,15 @@ pub async fn send_message(
         tool_call_id: None,
         tool_calls: None,
     });
+
+    if !restored_skill_prompts.is_empty() {
+        api_messages.push(ApiMessage {
+            role: "system".to_string(),
+            content: Some(restored_skill_prompts.join("\n\n---\n\n")),
+            tool_call_id: None,
+            tool_calls: None,
+        });
+    }
 
     for m in history {
         if m.role == "user" || m.role == "assistant" || m.role == "system" {
@@ -937,24 +1014,32 @@ pub async fn send_message(
                 if let Ok(ref result) = output {
                     if let Some(skill_name) = result.get("skill_name").and_then(|v| v.as_str()) {
                         if let Some(skill_tools) = result.get("tools").and_then(|v| v.as_array()) {
-                            loaded_skills.push(skill_name.to_string());
-                            
+                            // Single-active mode: check if this is a different skill
+                            let is_replacing = active_skill.as_ref().map_or(false, |current| current != skill_name);
+
+                            if is_replacing {
+                                // Clear old skill's tools from the tools list
+                                tools.retain(|tool| {
+                                    let is_base_tool = tool.function.name == "skill_list" || tool.function.name == "skill_load";
+                                    is_base_tool
+                                });
+                            }
+
+                            // Always update active_skill and register new tools
+                            active_skill = Some(skill_name.to_string());
+
                             if let Some(body) = result.get("body").and_then(|v| v.as_str()) {
                                 if !body.trim().is_empty() {
                                     skill_prompts.push(format!("## Skill: {}\n{}", skill_name, body));
                                 }
                             }
-                            
+
                             for tool in skill_tools {
                                 if let Some(tool_name) = tool.as_str() {
-                                    if let Some(tool_def) = get_tool_definition(tool_name) {
-                                        eprintln!("DEBUG: Registering tool: {}", tool_name);
-                                        eprintln!("DEBUG: Tool definition: {:?}", serde_json::to_string(&tool_def).unwrap_or_default());
-                                        tools.push(tool_def);
-                                    }
+                                    register_tool_if_missing(&mut tools, tool_name);
                                 }
                             }
-                            
+
                             let meta = format!("Loaded skill: {}", skill_name);
                             save_chat_message(&state, &session_id, "meta_skill", &meta)?;
                             let _ = app.emit("message-added", json!({ "session_id": session_id }));

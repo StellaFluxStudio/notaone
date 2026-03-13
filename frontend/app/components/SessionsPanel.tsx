@@ -95,12 +95,19 @@ export function SessionsPanel({
             }`}
           >
             <div className="flex items-center justify-between gap-3">
-              <h3 className="font-medium text-lg truncate">{session.title}</h3>
-              {currentSessionId === session.id && (
-                <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-full bg-black text-white">
-                  当前
-                </span>
-              )}
+              <h3 className="font-medium text-lg truncate flex-1">{session.title}</h3>
+              <div className="flex items-center gap-2 shrink-0">
+                {(session.title.startsWith('New Chat') || session.title.startsWith('Session')) && (
+                  <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-full bg-amber-50 text-amber-600 border border-amber-100">
+                    待命名
+                  </span>
+                )}
+                {currentSessionId === session.id && (
+                  <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-full bg-black text-white">
+                    当前
+                  </span>
+                )}
+              </div>
             </div>
             <p className="text-xs text-[#86868B] mt-2">{new Date(session.updated_at).toLocaleString('zh-CN')}</p>
             <p className="text-[11px] text-[#86868B] mt-1 font-mono truncate">{session.id}</p>

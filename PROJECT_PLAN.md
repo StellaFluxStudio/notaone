@@ -324,93 +324,136 @@ CREATE INDEX idx_session_messages_session ON session_messages(session_id);
 #### 任务清单
 
 **1. 项目初始化**
-- [ ] 创建 Tauri 项目
-- [ ] 配置 React + TypeScript + Vite
-- [ ] 配置 Tauri 权限和窗口设置
-- [ ] 设置开发环境和构建脚本
+- [x] 创建 Tauri 项目
+- [x] 配置 Next.js + TypeScript（实际使用 Next.js 而非 Vite）
+- [x] 配置 Tauri 权限和窗口设置
+- [x] 设置开发环境和构建脚本
 
 **2. 数据库初始化**
-- [ ] 创建 SQLite 数据库模块
-- [ ] 实现数据库 Schema 和迁移
-- [ ] 实现配置表和 AI 提供商表
-- [ ] 实现 Session 相关表
+- [x] 创建 SQLite 数据库模块
+- [x] 实现数据库 Schema 和迁移
+- [x] 实现配置表（app_config）
+- [x] 实现 Session 相关表（chat_sessions, chat_messages）
+- [x] 实现 TODO 表（todos）
+- [x] 实现定时任务表（scheduled_tasks, task_execution_logs）
 
 **3. 配置管理**
-- [ ] 实现配置持久化（Tauri 命令）
-  - `get_config(key)` - 获取配置
-  - `set_config(key, value)` - 设置配置
-  - `get_all_configs()` - 获取所有配置
-- [ ] 实现 AI 提供商管理
-  - `add_provider(name, base_url, api_key, model)` - 添加提供商
-  - `update_provider(id, ...)` - 更新提供商
-  - `delete_provider(id)` - 删除提供商
-  - `list_providers()` - 列出所有提供商
-  - `set_default_provider(id)` - 设置默认提供商
+- [x] 实现配置持久化（Tauri 命令）
+  - `save_config(base_url, model, api_key)` - 保存配置
+  - `get_config()` - 获取配置
+- [x] 实现工作目录管理
+  - `get_workspace_config()` - 获取工作目录配置
+  - `set_workspace_directory(workspace_dir)` - 设置工作目录
+- [ ] 实现多 AI 提供商管理（当前只支持单一配置）
 
 **4. AI Session 管理**
-- [ ] 集成 pi_agent_rust（作为 Rust 依赖）
-- [ ] 实现 Session 创建和管理
-  - `create_session(provider_id, model)` - 创建新会话
+- [x] 实现 Session 创建和管理
+  - `create_session(title)` - 创建新会话
   - `list_sessions()` - 列出所有会话
   - `get_session(id)` - 获取会话详情
   - `delete_session(id)` - 删除会话
-- [ ] 实现消息发送和接收
+  - `update_session_title(id, title)` - 更新会话标题
+- [x] 实现消息发送和接收
   - `send_message(session_id, content)` - 发送消息
   - `get_messages(session_id)` - 获取消息历史
-- [ ] 实现流式响应（SSE）
-  - 使用 Tauri Event 系统传递流式数据
+- [x] 实现流式响应
+  - 使用 Tauri Event 系统传递流式数据（stream-chunk, stream-reasoning）
+- [x] 实现自动会话命名（独立 AI Agent）
 
 **5. 前端基础框架**
-- [ ] 创建基础布局组件
-  - Sidebar（侧边栏导航）
-  - Header（顶部栏）
-  - MainContent（主内容区）
-- [ ] 实现路由系统
-  - Dashboard（仪表盘）
-  - Chat（AI 对话）
-  - Settings（设置）
-- [ ] 实现状态管理
-  - Agent Store（AI 状态）
-  - Config Store（配置状态）
-  - UI Store（界面状态）
+- [x] 创建基础布局组件
+  - 左侧导航栏（NavItem）
+  - 主内容区（各种 Panel）
+  - 右侧聊天面板（可折叠）
+- [x] 实现视图切换系统（home/profile/skills/todos/sessions/cron/settings）
+- [ ] 实现状态管理（当前使用 React useState，未使用 Zustand/Jotai）
 
 **6. AI 对话界面**
-- [ ] 实现对话组件
+- [x] 实现对话组件
   - MessageList（消息列表）
   - MessageInput（输入框）
-  - MessageBubble（消息气泡）
-- [ ] 实现流式响应显示
-- [ ] 实现 Session 切换
-- [ ] 实现上下文管理
+  - 多种消息气泡（UserMessage, AIResponse, ReasoningMessage, ToolCallMessage, MetaMessage）
+- [x] 实现流式响应显示
+- [x] 实现 Session 切换
+- [x] 实现上下文管理
+- [x] 实现 30 分钟不活动自动清空
 
 **7. 设置界面**
-- [ ] 实现 AI 提供商配置界面
-  - 添加/编辑/删除提供商
-  - 配置 Base URL、API Key、Model
-  - 测试连接功能
-- [ ] 实现通用设置
-  - 主题切换
-  - 语言设置
-  - 数据目录设置
+- [x] 实现基础配置界面
+  - 配置工作目录
+  - 配置 Base URL、Model、API Key
+- [ ] 实现测试连接功能
+- [ ] 实现主题切换
+- [ ] 实现语言设置
 
 **8. 快捷弹窗系统**
 - [ ] 实现多窗口管理
-  - 主窗口和快捷弹窗的创建和管理
-  - 窗口显示/隐藏切换
 - [ ] 实现全局快捷键
-  - 注册系统级快捷键（Cmd+Shift+Space）
-  - 快捷键配置管理
-  - 快捷键冲突检测
 - [ ] 实现快捷弹窗 UI
-  - 无边框透明窗口
-  - 圆角和阴影效果
-  - 失去焦点自动隐藏
-  - 窗口位置智能定位（鼠标位置/屏幕中央）
 - [ ] 实现快捷输入功能
-  - 快速记录笔记
-  - 快速 AI 对话
-  - 快速创建任务
-  - 快速截图记录
+
+**9. Skills 系统（已完成）**
+- [x] 实现 Skill 文件解析（YAML frontmatter + Markdown）
+- [x] 实现 Skill CRUD 操作
+  - `list_skills()` - 列出所有 skills
+  - `save_skill(name, description, content, tools)` - 保存 skill
+  - `delete_skill(name)` - 删除 skill
+- [x] 实现 Skill 注入到 AI 上下文
+- [x] 实现 session 级 skill 持久化（单活跃模式）
+- [x] 实现默认 skills（todo-manager, profile）
+- [x] 前端 SkillsPanel 组件
+
+**10. TODO 系统（已完成）**
+- [x] 实现 TODO CRUD 操作
+  - `create_todo()` - 创建任务
+  - `list_todos(status, scope)` - 列出任务
+  - `update_todo_status()` - 更新状态
+  - `update_todo()` - 更新任务
+  - `delete_todo()` - 删除任务
+- [x] 实现父子任务（subtasks）
+- [x] 实现任务权重和进度计算
+- [x] 实现任务标签系统
+- [x] 实现任务过滤（状态、周期）
+- [x] 实现 AI 工具调用创建/更新任务
+- [x] 实现实时事件通知（todo-changed）
+- [x] 前端 TodosPanel 组件（看板视图）
+
+**11. 定时任务系统（已完成）**
+- [x] 实现 Cron 调度器（tokio-cron-scheduler）
+- [x] 实现定时任务 CRUD
+  - `list_scheduled_tasks()` - 列出任务
+  - `create_scheduled_task()` - 创建任务
+  - `update_scheduled_task()` - 更新任务
+  - `delete_scheduled_task()` - 删除任务
+  - `trigger_task_now()` - 立即执行
+- [x] 实现任务执行日志
+  - `log_task_execution()` - 记录执行
+  - `get_task_execution_logs()` - 查看日志
+- [x] 实现自动会话命名任务（auto_title_sessions）
+  - 使用独立 AI Agent 实例
+  - 扫描未命名会话并生成标题
+  - 详细执行日志
+- [x] 前端 CronPanel 组件
+
+**12. 个性化系统（已完成）**
+- [x] 实现工作目录文件操作
+  - `read_workspace_file()` - 读取文件
+  - `write_workspace_file()` - 写入文件
+  - `append_workspace_file()` - 追加内容
+  - `delete_workspace_file()` - 删除文件
+  - `list_workspace_files()` - 列出文件
+- [x] 实现 me.md（AI 自我认知）
+- [x] 实现 master.md（AI 对用户的认知）
+- [x] 前端 ProfilePanel 组件（显示 me.md 和 master.md）
+
+**13. Session 管理增强（已完成）**
+- [x] 实现 Session 列表展示
+- [x] 实现 Session 切换
+- [x] 实现 Session 创建
+- [x] 实现 Session 删除
+- [x] 实现 Session 标题更新
+- [x] 实现命名状态显示（待命名标签）
+- [x] 前端 SessionsPanel 组件
 
 #### 技术要点
 
@@ -581,8 +624,8 @@ pi_agent_rust = { git = "https://github.com/Dicklesworthstone/pi_agent_rust", br
 - 实现任务与笔记关联
 
 #### 任务清单
-- [ ] 实现任务 CRUD 操作
-- [ ] 实现任务状态管理
+- [x] 实现任务 CRUD 操作
+- [x] 实现任务状态管理
 - [ ] 实现 AI 任务生成
   - 基于用户输入生成任务列表
   - AI 自动判断优先级

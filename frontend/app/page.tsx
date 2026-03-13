@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User } from 'lucide-react'
+import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -15,6 +15,7 @@ import { SessionsPanel } from './components/SessionsPanel'
 import { SkillsPanel } from './components/SkillsPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { ProfilePanel } from './components/ProfilePanel'
+import { CronPanel } from './components/CronPanel'
 
 export default function AppLayout() {
   const INACTIVITY_MS = 30 * 60 * 1000
@@ -22,6 +23,7 @@ export default function AppLayout() {
   const [isChatOpen, setIsChatOpen] = useState(true)
   const [mounted, setMounted] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
+  const [currentSessionTitle, setCurrentSessionTitle] = useState<string>('New Chat')
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -64,8 +66,12 @@ export default function AppLayout() {
 
   const loadMessages = useCallback(async (sessionId: string) => {
     try {
-      const msgs = await invoke<Message[]>('get_messages', { sessionId })
+      const [msgs, session] = await Promise.all([
+        invoke<Message[]>('get_messages', { sessionId }),
+        invoke<Session>('get_session', { id: sessionId })
+      ])
       setMessages(msgs)
+      setCurrentSessionTitle(session?.title || 'New Chat')
       setRequiresNewSession(false)
       resetInactivityTimer()
     } catch (error) {
@@ -223,6 +229,7 @@ export default function AppLayout() {
           <NavItem active={activeView === 'skills'}   icon={<Wrench size={22} />}     onClick={() => setActiveView('skills')} />
           <NavItem active={activeView === 'todos'}    icon={<Box size={22} />}         onClick={() => setActiveView('todos')} />
           <NavItem active={activeView === 'sessions'} icon={<MessagesSquare size={22} />} onClick={() => setActiveView('sessions')} />
+          <NavItem active={activeView === 'cron'}     icon={<Clock size={22} />}      onClick={() => setActiveView('cron')} />
           <NavItem active={activeView === 'settings'} icon={<Settings size={22} />}   onClick={() => setActiveView('settings')} />
         </div>
       </nav>
@@ -256,6 +263,7 @@ export default function AppLayout() {
             />
           )}
           {activeView === 'skills'   && <SkillsPanel />}
+          {activeView === 'cron'     && <CronPanel />}
           {activeView === 'settings' && <SettingsPanel />}
         </motion.div>
       </main>
@@ -272,23 +280,37 @@ export default function AppLayout() {
           >
             <div className="apple-glass w-full h-full rounded-[2rem] flex flex-col overflow-hidden w-[380px]">
           {/* Header */}
-          <div className="px-6 py-6 pb-4 border-b border-black/5 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center">
-              <Sparkles size={14} />
+          <div className="px-6 py-6 pb-4 border-b border-black/5">
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center">
+                <Sparkles size={14} />
+              </div>
+              <div className="flex flex-col flex-1 min-w-0">
+                <span className="font-medium text-sm leading-none">Stella Assistant</span>
+                <span className="text-[#86868B] text-[10px] uppercase font-bold tracking-wider mt-1">
+                  {isStreaming ? 'TYPING...' : 'AVAILABLE'}
+                </span>
+              </div>
+              <button
+                onClick={createNewSession}
+                className="w-8 h-8 rounded-full border border-[#E8E8ED] bg-white text-[#86868B] hover:text-black hover:border-black/20 transition-colors flex items-center justify-center shrink-0"
+                title="新建会话"
+              >
+                <Plus size={14} />
+              </button>
             </div>
-            <div className="flex flex-col">
-              <span className="font-medium text-sm leading-none">Stella Assistant</span>
-              <span className="text-[#86868B] text-[10px] uppercase font-bold tracking-wider mt-1">
-                {isStreaming ? 'TYPING...' : 'AVAILABLE'}
-              </span>
-            </div>
-            <button
-              onClick={createNewSession}
-              className="ml-auto w-8 h-8 rounded-full border border-[#E8E8ED] bg-white text-[#86868B] hover:text-black hover:border-black/20 transition-colors flex items-center justify-center"
-              title="新建会话"
-            >
-              <Plus size={14} />
-            </button>
+            {currentSessionId && (
+              <div className="flex items-center gap-2 mt-3 pt-3 border-t border-black/5">
+                <span className="text-xs text-[#86868B] truncate flex-1" title={currentSessionTitle}>
+                  {currentSessionTitle}
+                </span>
+                {(currentSessionTitle.startsWith('New Chat') || currentSessionTitle.startsWith('Session')) && (
+                  <span className="text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 border border-amber-100 shrink-0">
+                    待命名
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Messages */}

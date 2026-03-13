@@ -9,6 +9,10 @@ pub struct AppConfig {
     pub base_url: String,
     pub model: String,
     pub api_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wakapi_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wakapi_api_key: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -48,6 +52,32 @@ pub struct TodoItem {
     pub progress: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtasks: Option<Vec<TodoItem>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ScheduledTask {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub task_type: String,  // auto_title_sessions, custom, etc.
+    pub cron_expression: String,
+    pub enabled: bool,
+    pub config: Option<String>,  // JSON config for task-specific params
+    pub last_run: Option<String>,
+    pub next_run: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TaskExecutionLog {
+    pub id: i64,
+    pub task_id: String,
+    pub status: String,  // success, failed, running
+    pub output: Option<String>,
+    pub error: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub executed_at: String,
 }
 
 pub struct Database {
@@ -147,6 +177,49 @@ impl Database {
             [],
         );
 
+        // Migrate: add Wakapi configuration columns
+        let _ = conn.execute(
+            "ALTER TABLE app_config ADD COLUMN wakapi_url TEXT",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE app_config ADD COLUMN wakapi_api_key TEXT",
+            [],
+        );
+
+        // Create scheduled_tasks table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS scheduled_tasks (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT,
+                task_type TEXT NOT NULL,
+                cron_expression TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                config TEXT,
+                last_run TEXT,
+                next_run TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )",
+            [],
+        )?;
+
+        // Create task_execution_logs table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS task_execution_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                output TEXT,
+                error TEXT,
+                duration_ms INTEGER,
+                executed_at TEXT NOT NULL,
+                FOREIGN KEY (task_id) REFERENCES scheduled_tasks(id)
+            )",
+            [],
+        )?;
+
         Ok(())
     }
 
@@ -174,7 +247,7 @@ impl Database {
     pub fn get_config(&self) -> Result<Option<AppConfig>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, base_url, model, api_key, created_at, updated_at FROM app_config LIMIT 1",
+            "SELECT id, base_url, model, api_key, wakapi_url, wakapi_api_key, created_at, updated_at FROM app_config LIMIT 1",
             [],
             |row| {
                 Ok(AppConfig {
@@ -182,12 +255,32 @@ impl Database {
                     base_url: row.get(1)?,
                     model: row.get(2)?,
                     api_key: row.get(3)?,
-                    created_at: row.get(4)?,
-                    updated_at: row.get(5)?,
+                    wakapi_url: row.get(4)?,
+                    wakapi_api_key: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
                 })
             },
         )
         .optional()
+    }
+
+    pub fn update_wakapi_config(&self, wakapi_url: Option<&str>, wakapi_api_key: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        // Ensure config row exists
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))?;
+        if count == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+
+        conn.execute(
+            "UPDATE app_config SET wakapi_url = ?1, wakapi_api_key = ?2, updated_at = ?3 WHERE id = 1",
+            rusqlite::params![wakapi_url, wakapi_api_key, &now],
+        )?;
+
+        Ok(())
     }
 
     pub fn create_session(&self, id: &str, title: &str) -> Result<ChatSession> {
@@ -509,6 +602,202 @@ impl Database {
     pub fn delete_todo(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM todos WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // ── Scheduled Tasks ───────────────────────────────────────────────────────
+
+    pub fn create_scheduled_task(
+        &self,
+        id: &str,
+        name: &str,
+        description: Option<&str>,
+        task_type: &str,
+        cron_expression: &str,
+        enabled: bool,
+        config: Option<&str>,
+    ) -> Result<ScheduledTask> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO scheduled_tasks (id, name, description, task_type, cron_expression, enabled, config, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            rusqlite::params![id, name, description, task_type, cron_expression, enabled as i32, config, &now, &now],
+        )?;
+
+        Ok(ScheduledTask {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: description.map(|s| s.to_string()),
+            task_type: task_type.to_string(),
+            cron_expression: cron_expression.to_string(),
+            enabled,
+            config: config.map(|s| s.to_string()),
+            last_run: None,
+            next_run: None,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn list_scheduled_tasks(&self) -> Result<Vec<ScheduledTask>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, description, task_type, cron_expression, enabled, config, last_run, next_run, created_at, updated_at \
+             FROM scheduled_tasks ORDER BY created_at DESC"
+        )?;
+
+        let tasks = stmt.query_map([], |row| {
+            Ok(ScheduledTask {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                task_type: row.get(3)?,
+                cron_expression: row.get(4)?,
+                enabled: row.get::<_, i32>(5)? != 0,
+                config: row.get(6)?,
+                last_run: row.get(7)?,
+                next_run: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+
+        Ok(tasks)
+    }
+
+    pub fn get_scheduled_task(&self, id: &str) -> Result<Option<ScheduledTask>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, name, description, task_type, cron_expression, enabled, config, last_run, next_run, created_at, updated_at \
+             FROM scheduled_tasks WHERE id = ?1",
+            [id],
+            |row| {
+                Ok(ScheduledTask {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    task_type: row.get(3)?,
+                    cron_expression: row.get(4)?,
+                    enabled: row.get::<_, i32>(5)? != 0,
+                    config: row.get(6)?,
+                    last_run: row.get(7)?,
+                    next_run: row.get(8)?,
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                })
+            },
+        )
+        .optional()
+    }
+
+    pub fn update_scheduled_task(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        description: Option<&str>,
+        cron_expression: Option<&str>,
+        enabled: Option<bool>,
+        config: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        // Fetch current values
+        let current = self.get_scheduled_task(id)?.ok_or_else(|| {
+            rusqlite::Error::QueryReturnedNoRows
+        })?;
+
+        let new_name = name.unwrap_or(&current.name);
+        let new_description = description.or(current.description.as_deref());
+        let new_cron = cron_expression.unwrap_or(&current.cron_expression);
+        let new_enabled = enabled.unwrap_or(current.enabled);
+        let new_config = config.or(current.config.as_deref());
+
+        conn.execute(
+            "UPDATE scheduled_tasks SET name = ?1, description = ?2, cron_expression = ?3, enabled = ?4, config = ?5, updated_at = ?6 WHERE id = ?7",
+            rusqlite::params![new_name, new_description, new_cron, new_enabled as i32, new_config, &now, id],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn delete_scheduled_task(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM scheduled_tasks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn update_task_run_time(&self, id: &str, last_run: &str, next_run: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE scheduled_tasks SET last_run = ?1, next_run = ?2 WHERE id = ?3",
+            rusqlite::params![last_run, next_run, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn log_task_execution(
+        &self,
+        task_id: &str,
+        status: &str,
+        output: Option<&str>,
+        error: Option<&str>,
+        duration_ms: Option<i64>,
+    ) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO task_execution_logs (task_id, status, output, error, duration_ms, executed_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![task_id, status, output, error, duration_ms, &now],
+        )?;
+
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn get_task_execution_logs(&self, task_id: &str, limit: usize) -> Result<Vec<TaskExecutionLog>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, task_id, status, output, error, duration_ms, executed_at \
+             FROM task_execution_logs WHERE task_id = ?1 ORDER BY executed_at DESC LIMIT ?2"
+        )?;
+
+        let logs = stmt.query_map(rusqlite::params![task_id, limit as i64], |row| {
+            Ok(TaskExecutionLog {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                status: row.get(2)?,
+                output: row.get(3)?,
+                error: row.get(4)?,
+                duration_ms: row.get(5)?,
+                executed_at: row.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+
+        Ok(logs)
+    }
+
+    // Update session title
+    pub fn update_session_title(&self, id: &str, title: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE chat_sessions SET title = ?1, updated_at = ?2 WHERE id = ?3",
+            [title, &now, id],
+        )?;
+        Ok(())
+    }
+
+    // Delete session and its messages
+    pub fn delete_session(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM chat_messages WHERE session_id = ?1", [id])?;
+        conn.execute("DELETE FROM chat_sessions WHERE id = ?1", [id])?;
         Ok(())
     }
 }

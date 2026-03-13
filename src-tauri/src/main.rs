@@ -6,6 +6,8 @@ mod state;
 mod workspace;
 mod skills;
 mod commands;
+mod scheduler;
+mod wakapi;
 
 use std::sync::Mutex;
 use tauri::Manager;
@@ -21,6 +23,11 @@ use commands::{
     todos::{create_todo, list_todos, update_todo_status, update_todo, delete_todo},
     chat::{create_session, get_session, list_sessions, get_messages, send_message},
     files::{read_workspace_file, write_workspace_file, append_workspace_file, delete_workspace_file, list_workspace_files},
+    scheduler::{
+        list_scheduled_tasks, create_scheduled_task, update_scheduled_task, delete_scheduled_task,
+        get_task_execution_logs, trigger_task_now, update_session_title, delete_session,
+    },
+    wakapi::{update_wakapi_config, test_wakapi_connection, get_wakapi_stats, get_wakapi_all_time},
 };
 use database::Database;
 
@@ -78,6 +85,20 @@ fn main() {
             append_workspace_file,
             delete_workspace_file,
             list_workspace_files,
+            // Scheduler
+            list_scheduled_tasks,
+            create_scheduled_task,
+            update_scheduled_task,
+            delete_scheduled_task,
+            get_task_execution_logs,
+            trigger_task_now,
+            update_session_title,
+            delete_session,
+            // Wakapi
+            update_wakapi_config,
+            test_wakapi_connection,
+            get_wakapi_stats,
+            get_wakapi_all_time,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

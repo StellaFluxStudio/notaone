@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { RefreshCw, Sparkles, Fingerprint, Hexagon, User, Zap } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 interface FileContent {
   path: string
@@ -59,7 +61,7 @@ export function ProfilePanel() {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+      <div className="flex flex-col gap-10">
         {/* Stella 的自我认知 */}
         <div className="group relative">
           <div className="absolute -inset-1 bg-gradient-to-r from-purple-500 to-pink-500 rounded-[2.5rem] blur-lg opacity-15 group-hover:opacity-30 transition duration-500"></div>
@@ -81,22 +83,22 @@ export function ProfilePanel() {
             </div>
             
             {/* Content Area */}
-            <div className="flex-1 bg-[#F5F5F7]/80 rounded-2xl p-6 border border-white max-h-[450px] overflow-y-auto">
+            <div className="flex-1 max-h-[450px] overflow-y-auto px-1 scrollbar-hide">
               {loading ? (
                 <div className="flex flex-col items-center justify-center h-40 text-[#86868B] gap-3">
                   <RefreshCw size={24} className="animate-spin opacity-50" />
                   <span className="text-sm">读取记忆晶体...</span>
                 </div>
               ) : (
-                <div className="prose prose-sm max-w-none">
-                  <pre className="whitespace-pre-wrap font-sans text-[15px] text-[#424245] leading-relaxed bg-transparent p-0 m-0 border-none">
+                <div className="prose prose-sm prose-slate max-w-none text-[#424245] leading-relaxed">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
                     {meContent}
-                  </pre>
+                  </ReactMarkdown>
                 </div>
               )}
             </div>
             
-            <div className="mt-6 flex flex-col sm:flex-row gap-3 text-[13px] text-[#86868B] bg-white rounded-2xl p-5 border border-[#E8E8ED]/60 shadow-sm">
+            <div className="mt-8 flex flex-col sm:flex-row gap-3 text-[13px] text-[#86868B] border-t border-[#E8E8ED]/60 pt-6">
               <div className="w-8 h-8 rounded-full bg-purple-50 flex items-center justify-center shrink-0">
                 <Zap size={16} className="text-purple-500" />
               </div>
@@ -129,22 +131,22 @@ export function ProfilePanel() {
             </div>
             
             {/* Content Area */}
-            <div className="flex-1 bg-[#F5F5F7]/80 rounded-2xl p-6 border border-white max-h-[450px] overflow-y-auto">
+            <div className="flex-1 max-h-[450px] overflow-y-auto px-1 scrollbar-hide">
               {loading ? (
                 <div className="flex flex-col items-center justify-center h-40 text-[#86868B] gap-3">
                   <RefreshCw size={24} className="animate-spin opacity-50" />
                   <span className="text-sm">解析行为脉络...</span>
                 </div>
               ) : (
-                <div className="prose prose-sm max-w-none">
-                  <pre className="whitespace-pre-wrap font-sans text-[15px] text-[#424245] leading-relaxed bg-transparent p-0 m-0 border-none">
+                <div className="prose prose-sm prose-slate max-w-none text-[#424245] leading-relaxed">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
                     {masterContent}
-                  </pre>
+                  </ReactMarkdown>
                 </div>
               )}
             </div>
             
-            <div className="mt-6 flex flex-col sm:flex-row gap-3 text-[13px] text-[#86868B] bg-white rounded-2xl p-5 border border-[#E8E8ED]/60 shadow-sm">
+            <div className="mt-8 flex flex-col sm:flex-row gap-3 text-[13px] text-[#86868B] border-t border-[#E8E8ED]/60 pt-6">
               <div className="w-8 h-8 rounded-full bg-blue-50 flex items-center justify-center shrink-0">
                 <Fingerprint size={16} className="text-blue-500" />
               </div>

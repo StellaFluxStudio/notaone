@@ -1,4 +1,4 @@
-use tauri::State;
+use tauri::{State, AppHandle, Emitter};
 use uuid::Uuid;
 use crate::state::AppState;
 use crate::database::TodoItem;
@@ -26,6 +26,7 @@ fn validate_status(value: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn create_todo(
+    app: AppHandle,
     state: State<'_, AppState>,
     title: String,
     description: Option<String>,
@@ -42,8 +43,10 @@ pub fn create_todo(
     let weight = weight.unwrap_or(1);
     validate_priority(&priority)?;
     validate_scope(scope)?;
-    db.create_todo(&id, &title, description.as_deref(), &priority, scope, due_date.as_deref(), parent_id.as_deref(), weight, tags)
-        .map_err(|e| e.to_string())
+    let result = db.create_todo(&id, &title, description.as_deref(), &priority, scope, due_date.as_deref(), parent_id.as_deref(), weight, tags)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("todo-changed", serde_json::json!({ "action": "created", "id": &id }));
+    Ok(result)
 }
 
 #[tauri::command]
@@ -65,17 +68,21 @@ pub fn list_todos(
 
 #[tauri::command]
 pub fn update_todo_status(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     status: String,
 ) -> Result<(), String> {
     validate_status(&status)?;
     let db = state.db.lock().unwrap();
-    db.update_todo_status(&id, &status).map_err(|e| e.to_string())
+    db.update_todo_status(&id, &status).map_err(|e| e.to_string())?;
+    let _ = app.emit("todo-changed", serde_json::json!({ "action": "status_updated", "id": &id }));
+    Ok(())
 }
 
 #[tauri::command]
 pub fn update_todo(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     title: Option<String>,
@@ -92,7 +99,7 @@ pub fn update_todo(
         validate_scope(s)?;
     }
     let db = state.db.lock().unwrap();
-    db.update_todo(
+    let result = db.update_todo(
         &id,
         title.as_deref(),
         description.as_deref(),
@@ -101,11 +108,15 @@ pub fn update_todo(
         due_date.as_deref(),
         tags,
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    let _ = app.emit("todo-changed", serde_json::json!({ "action": "updated", "id": &id }));
+    Ok(result)
 }
 
 #[tauri::command]
-pub fn delete_todo(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub fn delete_todo(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     let db = state.db.lock().unwrap();
-    db.delete_todo(&id).map_err(|e| e.to_string())
+    db.delete_todo(&id).map_err(|e| e.to_string())?;
+    let _ = app.emit("todo-changed", serde_json::json!({ "action": "deleted", "id": &id }));
+    Ok(())
 }

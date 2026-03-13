@@ -1,25 +1,39 @@
 import { motion } from 'framer-motion'
-import { ArrowRight, Plus, Sparkles } from 'lucide-react'
+import { Activity, ArrowRight, Clock3, FolderKanban, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { TodoItem } from '../types'
-import { TodoRow } from './ui/TodoRow'
+import { TodoItem, WakapiAllTime, WakapiStats } from '../types'
 
 export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void, isChatOpen?: boolean }) {
   const [longTermTasks, setLongTermTasks] = useState<TodoItem[]>([])
+  const [wakapiStats, setWakapiStats] = useState<WakapiStats | null>(null)
+  const [wakapiAllTime, setWakapiAllTime] = useState<WakapiAllTime | null>(null)
+  const [wakapiError, setWakapiError] = useState<string>('')
 
   useEffect(() => {
-    const loadLongTermTasks = async () => {
+    const loadData = async () => {
       try {
-        const items = await invoke<TodoItem[]>('list_todos', { status: null, scope: 'long_term' })
-        // Only show parent tasks (tasks without parent_id)
+        const [items, stats, allTime] = await Promise.all([
+          invoke<TodoItem[]>('list_todos', { status: null, scope: 'long_term' }),
+          invoke<WakapiStats>('get_wakapi_stats', { range: 'last_7_days' }).catch(() => null),
+          invoke<WakapiAllTime>('get_wakapi_all_time').catch(() => null),
+        ])
+
         setLongTermTasks(items.filter(t => !t.parent_id))
+        setWakapiStats(stats)
+        setWakapiAllTime(allTime)
+        setWakapiError(stats ? '' : '未连接 Wakapi')
       } catch (error) {
-        console.error('Failed to load long-term tasks:', error)
+        console.error('Failed to load dashboard data:', error)
+        setWakapiError('Wakapi 数据暂不可用')
       }
     }
-    loadLongTermTasks()
+    loadData()
   }, [])
+
+  const topLanguage = wakapiStats?.data.languages?.[0]
+  const topProject = wakapiStats?.data.projects?.[0]
+  const aiCategory = wakapiStats?.data.categories?.find(item => item.name.toLowerCase().includes('ai'))
   return (
     <div className={`w-full mx-auto flex flex-col gap-10 transition-all duration-500`}>
       <motion.header
@@ -34,9 +48,9 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
           </p>
           <h1 className="text-5xl md:text-6xl font-serif font-medium tracking-tight text-[#1D1D1F]">Good morning.</h1>
         </div>
-        <div className="hidden md:flex items-center gap-3 bg-white/50 backdrop-blur-md px-6 py-3 rounded-full border border-black/5 shadow-[0_2px_12px_rgba(0,0,0,0.03)] cursor-pointer hover:bg-white transition-colors">
-          <Plus size={18} />
-          <span className="text-sm font-medium">New Project</span>
+        <div className="hidden md:flex items-center gap-3 bg-white/50 backdrop-blur-md px-6 py-3 rounded-full border border-black/5 shadow-[0_2px_12px_rgba(0,0,0,0.03)] transition-colors">
+          <Activity size={18} />
+          <span className="text-sm font-medium">{wakapiStats ? 'Wakapi Connected' : 'Wakapi Optional'}</span>
         </div>
       </motion.header>
 
@@ -51,26 +65,29 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
           <div className="relative z-10">
             <div className="flex items-center gap-2 text-[#86868B] mb-2 font-medium">
               <Sparkles size={16} />
-              <span>Efficiency Index</span>
+              <span>Weekly Coding Time</span>
             </div>
             <div className="flex items-baseline gap-2">
               <h2 className="text-7xl font-light font-serif tracking-tighter">
-                98.4<span className="text-4xl text-[#86868B]">%</span>
+                {wakapiStats ? wakapiStats.data.human_readable_total.replace(' hrs', 'h').replace(' mins', 'm') : '--'}
               </h2>
             </div>
+            <p className="mt-3 text-sm text-[#86868B] font-medium">
+              {wakapiStats ? `Daily average ${wakapiStats.data.human_readable_daily_average}` : wakapiError || '在设置中连接 Wakapi 后显示'}
+            </p>
           </div>
           <div className="flex gap-12 mt-12 relative z-10 border-t border-[#E8E8ED]/60 pt-6">
             <div>
-              <div className="text-xs text-[#86868B] font-medium uppercase tracking-wider mb-1">Deep Work</div>
-              <div className="text-2xl font-medium tracking-tight">4h 12m</div>
+              <div className="text-xs text-[#86868B] font-medium uppercase tracking-wider mb-1">Top Language</div>
+              <div className="text-2xl font-medium tracking-tight">{topLanguage ? topLanguage.name : '--'}</div>
             </div>
             <div>
-              <div className="text-xs text-[#86868B] font-medium uppercase tracking-wider mb-1">Code Blocks</div>
-              <div className="text-2xl font-medium tracking-tight">1,240</div>
+              <div className="text-xs text-[#86868B] font-medium uppercase tracking-wider mb-1">Top Project</div>
+              <div className="text-2xl font-medium tracking-tight">{topProject ? topProject.name : '--'}</div>
             </div>
             <div className="hidden sm:block">
-              <div className="text-xs text-[#86868B] font-medium uppercase tracking-wider mb-1">Trend</div>
-              <div className="text-2xl font-medium tracking-tight">+14.2%</div>
+              <div className="text-xs text-[#86868B] font-medium uppercase tracking-wider mb-1">AI Coding</div>
+              <div className="text-2xl font-medium tracking-tight">{aiCategory ? `${aiCategory.percent.toFixed(0)}%` : '--'}</div>
             </div>
           </div>
         </motion.div>
@@ -82,12 +99,12 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
           className={`${isChatOpen ? 'col-span-1' : 'col-span-1 md:col-span-4'} apple-card p-8 flex flex-col justify-between`}
         >
           <div>
-            <div className="text-[#86868B] font-medium mb-6">Knowledge Base</div>
-            <h3 className="text-5xl font-light font-serif tracking-tighter">12k</h3>
-            <p className="text-sm text-[#86868B] mt-2 font-medium">Stored Entities</p>
+            <div className="text-[#86868B] font-medium mb-6">Coding Snapshot</div>
+            <h3 className="text-5xl font-light font-serif tracking-tighter">{wakapiAllTime?.data.text ?? '--'}</h3>
+            <p className="text-sm text-[#86868B] mt-2 font-medium">All-time tracked coding time</p>
           </div>
           <div className="flex gap-2 flex-wrap mt-8">
-            {['Algorithms', 'Rust', 'Tauri', 'GSAP', 'Next.js'].map((tag, idx) => (
+            {(wakapiStats?.data.languages?.slice(0, 5).map(item => item.name) ?? ['Wakapi', 'Python', 'Rust']).map((tag, idx) => (
               <span key={idx} className="text-[11px] px-3 py-1 bg-[#F5F5F7] text-[#1D1D1F] rounded-full font-medium tracking-wide">
                 {tag}
               </span>
@@ -147,9 +164,16 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
           className={`${isChatOpen ? 'col-span-1 hidden sm:flex' : 'col-span-1 lg:col-span-5 hidden lg:flex'} apple-card p-10 flex-col items-center justify-center bg-black text-white relative`}
         >
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.1)_0%,transparent_70%)] pointer-events-none" />
-          <h3 className="font-serif text-3xl font-light mb-4 text-center z-10">Minimal. Powerful.</h3>
+          <div className="z-10 flex items-center gap-2 mb-4 text-[#86868B] uppercase tracking-wider text-xs font-bold">
+            <Clock3 size={14} /> Recent Focus
+          </div>
+          <h3 className="font-serif text-3xl font-light mb-4 text-center z-10">
+            {topProject ? topProject.text : 'Connect Wakapi'}
+          </h3>
           <p className="text-[#86868B] text-center text-sm font-medium z-10 max-w-xs">
-            Zero distractions. Everything seamlessly integrated for ultimate productivity.
+            {topProject
+              ? `${topProject.name} is your primary project in the last 7 days.`
+              : 'Add your Wakapi URL and API key in Settings to show real coding metrics here.'}
           </p>
         </motion.div>
       </div>

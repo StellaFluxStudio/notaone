@@ -34,6 +34,8 @@ export interface Config {
   base_url: string
   model: string
   api_key: string
+  wakapi_url?: string | null
+  wakapi_api_key?: string | null
   created_at: string
   updated_at: string
 }
@@ -53,4 +55,62 @@ export interface SkillItem {
   tools?: string[]
 }
 
-export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile'
+export interface WakapiItem {
+  name: string
+  total_seconds: number
+  percent: number
+  text: string
+}
+
+export interface WakapiStatsData {
+  username: string
+  total_seconds: number
+  daily_average: number
+  human_readable_total: string
+  human_readable_daily_average: string
+  range: string
+  languages: WakapiItem[]
+  editors: WakapiItem[]
+  projects: WakapiItem[]
+  operating_systems: WakapiItem[]
+  categories: WakapiItem[]
+}
+
+export interface WakapiStats {
+  data: WakapiStatsData
+}
+
+export interface WakapiAllTimeData {
+  total_seconds: number
+  text: string
+}
+
+export interface WakapiAllTime {
+  data: WakapiAllTimeData
+}
+
+export interface ScheduledTask {
+  id: string
+  name: string
+  description: string | null
+  task_type: string
+  cron_expression: string
+  enabled: boolean
+  config: string | null
+  last_run: string | null
+  next_run: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface TaskExecutionLog {
+  id: number
+  task_id: string
+  status: string
+  output: string | null
+  error: string | null
+  duration_ms: number | null
+  executed_at: string
+}
+
+export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron'
