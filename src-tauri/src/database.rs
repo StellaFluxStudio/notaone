@@ -13,6 +13,10 @@ pub struct AppConfig {
     pub wakapi_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wakapi_api_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gitea_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gitea_token: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -187,6 +191,16 @@ impl Database {
             [],
         );
 
+        // Migrate: add Gitea configuration columns
+        let _ = conn.execute(
+            "ALTER TABLE app_config ADD COLUMN gitea_url TEXT",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE app_config ADD COLUMN gitea_token TEXT",
+            [],
+        );
+
         // Create scheduled_tasks table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS scheduled_tasks (
@@ -247,7 +261,7 @@ impl Database {
     pub fn get_config(&self) -> Result<Option<AppConfig>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, base_url, model, api_key, wakapi_url, wakapi_api_key, created_at, updated_at FROM app_config LIMIT 1",
+            "SELECT id, base_url, model, api_key, wakapi_url, wakapi_api_key, gitea_url, gitea_token, created_at, updated_at FROM app_config LIMIT 1",
             [],
             |row| {
                 Ok(AppConfig {
@@ -257,8 +271,10 @@ impl Database {
                     api_key: row.get(3)?,
                     wakapi_url: row.get(4)?,
                     wakapi_api_key: row.get(5)?,
-                    created_at: row.get(6)?,
-                    updated_at: row.get(7)?,
+                    gitea_url: row.get(6)?,
+                    gitea_token: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
                 })
             },
         )
@@ -278,6 +294,24 @@ impl Database {
         conn.execute(
             "UPDATE app_config SET wakapi_url = ?1, wakapi_api_key = ?2, updated_at = ?3 WHERE id = 1",
             rusqlite::params![wakapi_url, wakapi_api_key, &now],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn update_gitea_config(&self, gitea_url: Option<&str>, gitea_token: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        // Ensure config row exists
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))?;
+        if count == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+
+        conn.execute(
+            "UPDATE app_config SET gitea_url = ?1, gitea_token = ?2, updated_at = ?3 WHERE id = 1",
+            rusqlite::params![gitea_url, gitea_token, &now],
         )?;
 
         Ok(())

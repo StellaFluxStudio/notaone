@@ -8,6 +8,7 @@ mod skills;
 mod commands;
 mod scheduler;
 mod wakapi;
+mod gitea;
 
 use std::sync::Mutex;
 use tauri::Manager;
@@ -28,6 +29,7 @@ use commands::{
         get_task_execution_logs, trigger_task_now, update_session_title, delete_session,
     },
     wakapi::{update_wakapi_config, test_wakapi_connection, get_wakapi_stats, get_wakapi_all_time},
+    gitea::{update_gitea_config, test_gitea_connection, get_gitea_stats, get_gitea_user, get_gitea_repositories, get_gitea_heatmap, get_gitea_activities},
 };
 use database::Database;
 
@@ -99,6 +101,14 @@ fn main() {
             test_wakapi_connection,
             get_wakapi_stats,
             get_wakapi_all_time,
+            // Gitea
+            update_gitea_config,
+            test_gitea_connection,
+            get_gitea_stats,
+            get_gitea_user,
+            get_gitea_repositories,
+            get_gitea_heatmap,
+            get_gitea_activities,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

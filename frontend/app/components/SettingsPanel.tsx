@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { CheckCircle2, Cpu, FolderOpen, Globe, Key, Activity } from 'lucide-react'
+import { CheckCircle2, Cpu, FolderOpen, Globe, Key, Activity, GitBranch } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { Config, WorkspaceConfig } from '../types'
 import { SettingField } from './ui/SettingField'
@@ -14,8 +14,11 @@ export function SettingsPanel() {
   const [resolvedSkillsDir, setResolvedSkillsDir] = useState('')
   const [wakapiUrl, setWakapiUrl] = useState('')
   const [wakapiApiKey, setWakapiApiKey] = useState('')
+  const [giteaUrl, setGiteaUrl] = useState('')
+  const [giteaToken, setGiteaToken] = useState('')
   const [loading, setLoading] = useState(false)
   const [testingWakapi, setTestingWakapi] = useState(false)
+  const [testingGitea, setTestingGitea] = useState(false)
   const [message, setMessage] = useState('')
 
   const loadConfig = useCallback(async () => {
@@ -30,6 +33,8 @@ export function SettingsPanel() {
         setApiKey(config.api_key)
         setWakapiUrl(config.wakapi_url || '')
         setWakapiApiKey(config.wakapi_api_key || '')
+        setGiteaUrl(config.gitea_url || '')
+        setGiteaToken(config.gitea_token || '')
       }
       setWorkspaceDir(workspace.workspace_dir || workspace.default_workspace_dir)
       setResolvedDataDir(workspace.data_dir)
@@ -92,11 +97,47 @@ export function SettingsPanel() {
         wakapiUrl,
         wakapiApiKey,
       })
-      setMessage(`✓ ${result}`)
+      setMessage(`✓ Wakapi ${result}`)
     } catch (error) {
-      setMessage(`✗ 连接失败: ${error}`)
+      setMessage(`✗ Wakapi 连接失败: ${error}`)
     } finally {
       setTestingWakapi(false)
+    }
+  }
+
+  const handleSaveGitea = async () => {
+    setLoading(true)
+    setMessage('')
+    try {
+      await invoke('update_gitea_config', {
+        giteaUrl: giteaUrl || null,
+        giteaToken: giteaToken || null,
+      })
+      setMessage('Gitea 配置保存成功！')
+    } catch (error) {
+      setMessage(`Gitea 配置保存失败: ${error}`)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleTestGitea = async () => {
+    if (!giteaUrl || !giteaToken) {
+      setMessage('请先填写 Gitea URL 和 Token')
+      return
+    }
+    setTestingGitea(true)
+    setMessage('')
+    try {
+      const result = await invoke<{ login: string }>('test_gitea_connection', {
+        giteaUrl,
+        giteaToken,
+      })
+      setMessage(`✓ Gitea 连接成功，用户: ${result.login}`)
+    } catch (error) {
+      setMessage(`✗ Gitea 连接失败: ${error}`)
+    } finally {
+      setTestingGitea(false)
     }
   }
 
@@ -129,7 +170,7 @@ export function SettingsPanel() {
         <SettingField icon={<Cpu size={18} />} label="Model" value={model} onChange={setModel} placeholder="Qwen/Qwen3-8B" />
         <SettingField icon={<Key size={18} />} label="API Key" value={apiKey} onChange={setApiKey} placeholder="sk-..." type="password" />
 
-        {message && !message.includes('Wakapi') && (
+        {message && !message.includes('Wakapi') && !message.includes('Gitea') && (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -205,6 +246,64 @@ export function SettingsPanel() {
             className="flex-1 bg-black hover:bg-[#1D1D1F] disabled:bg-[#86868B] text-white font-medium py-4 rounded-xl transition-all disabled:cursor-not-allowed"
           >
             {loading ? '保存中...' : '保存 Wakapi'}
+          </button>
+        </div>
+      </div>
+
+      {/* Gitea 集成 */}
+      <div className="apple-card p-8 space-y-6">
+        <div>
+          <h2 className="text-xl font-medium flex items-center gap-2 mb-2">
+            <GitBranch size={20} /> Gitea 集成
+          </h2>
+          <p className="text-sm text-[#86868B]">
+            连接 Gitea 以在主页显示代码仓库统计（可选）
+          </p>
+        </div>
+
+        <SettingField
+          icon={<Globe size={18} />}
+          label="Gitea URL"
+          value={giteaUrl}
+          onChange={setGiteaUrl}
+          placeholder="https://gitea.stellaflux.cn"
+        />
+        <SettingField
+          icon={<Key size={18} />}
+          label="Gitea Token"
+          value={giteaToken}
+          onChange={setGiteaToken}
+          placeholder="7857602b4c194508b65baa5072dbe2932f6d409a"
+          type="password"
+        />
+
+        {message && message.includes('Gitea') && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className={`flex items-center gap-2 p-4 rounded-xl ${
+              message.includes('成功') || message.includes('✓') ? 'bg-black text-white' : 'bg-red-50 text-red-800 border border-red-200'
+            }`}
+          >
+            {(message.includes('成功') || message.includes('✓')) && <CheckCircle2 size={16} />}
+            <span className="text-sm font-medium">{message}</span>
+          </motion.div>
+        )}
+
+        <div className="flex gap-3">
+          <button
+            onClick={handleTestGitea}
+            disabled={testingGitea || !giteaUrl || !giteaToken}
+            className="flex-1 border border-[#E8E8ED] bg-white hover:bg-[#F5F5F7] disabled:bg-[#F9F9FB] text-black font-medium py-4 rounded-xl transition-all disabled:cursor-not-allowed"
+          >
+            {testingGitea ? '测试中...' : '测试连接'}
+          </button>
+          <button
+            onClick={handleSaveGitea}
+            disabled={loading}
+            className="flex-1 bg-black hover:bg-[#1D1D1F] disabled:bg-[#86868B] text-white font-medium py-4 rounded-xl transition-all disabled:cursor-not-allowed"
+          >
+            {loading ? '保存中...' : '保存 Gitea'}
           </button>
         </div>
       </div>

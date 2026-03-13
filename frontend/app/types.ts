@@ -36,6 +36,8 @@ export interface Config {
   api_key: string
   wakapi_url?: string | null
   wakapi_api_key?: string | null
+  gitea_url?: string | null
+  gitea_token?: string | null
   created_at: string
   updated_at: string
 }
@@ -113,4 +115,56 @@ export interface TaskExecutionLog {
   executed_at: string
 }
 
-export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron'
+export interface GiteaUser {
+  id: number
+  login: string
+  full_name: string
+  email: string
+  avatar_url: string
+}
+
+export interface GiteaRepository {
+  id: number
+  name: string
+  full_name: string
+  description: string | null
+  private: boolean
+  html_url: string
+  language: string | null
+  stars_count: number
+  forks_count: number
+  open_issues_count: number
+  updated_at: string
+}
+
+export interface GiteaHeatmapPoint {
+  timestamp: number
+  contributions: number
+}
+
+export interface GiteaActivityRepo {
+  id: number
+  name: string
+  full_name: string
+}
+
+export interface GiteaActivity {
+  id: number
+  op_type: string
+  act_user: GiteaUser
+  repo: GiteaActivityRepo | null
+  ref_name: string | null
+  created: string
+}
+
+export interface GiteaStats {
+  total_repos: number
+  total_commits_week: number
+  total_additions_week: number
+  total_deletions_week: number
+  top_repos: GiteaRepository[]
+  recent_activities: GiteaActivity[]
+  heatmap: GiteaHeatmapPoint[]
+}
+
+export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron' | 'gitea'

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock } from 'lucide-react'
+import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock, GitBranch } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -16,6 +16,7 @@ import { SkillsPanel } from './components/SkillsPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { ProfilePanel } from './components/ProfilePanel'
 import { CronPanel } from './components/CronPanel'
+import { GiteaPanel } from './components/GiteaPanel'
 
 export default function AppLayout() {
   const INACTIVITY_MS = 30 * 60 * 1000
@@ -229,6 +230,7 @@ export default function AppLayout() {
           <NavItem active={activeView === 'skills'}   icon={<Wrench size={22} />}     onClick={() => setActiveView('skills')} />
           <NavItem active={activeView === 'todos'}    icon={<Box size={22} />}         onClick={() => setActiveView('todos')} />
           <NavItem active={activeView === 'sessions'} icon={<MessagesSquare size={22} />} onClick={() => setActiveView('sessions')} />
+          <NavItem active={activeView === 'gitea'}    icon={<GitBranch size={22} />}  onClick={() => setActiveView('gitea')} />
           <NavItem active={activeView === 'cron'}     icon={<Clock size={22} />}      onClick={() => setActiveView('cron')} />
           <NavItem active={activeView === 'settings'} icon={<Settings size={22} />}   onClick={() => setActiveView('settings')} />
         </div>
@@ -263,6 +265,7 @@ export default function AppLayout() {
             />
           )}
           {activeView === 'skills'   && <SkillsPanel />}
+          {activeView === 'gitea'    && <GiteaPanel />}
           {activeView === 'cron'     && <CronPanel />}
           {activeView === 'settings' && <SettingsPanel />}
         </motion.div>
