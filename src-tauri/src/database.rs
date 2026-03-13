@@ -41,6 +41,7 @@ pub struct TodoItem {
     pub due_date: Option<String>,
     pub parent_id: Option<String>,
     pub weight: i64,
+    pub tags: Option<Vec<String>>,
     pub created_at: String,
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -137,6 +138,12 @@ impl Database {
         // Migrate: add weight column for progress calculation
         let _ = conn.execute(
             "ALTER TABLE todos ADD COLUMN weight INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        
+        // Migrate: add tags column
+        let _ = conn.execute(
+            "ALTER TABLE todos ADD COLUMN tags TEXT",
             [],
         );
 
@@ -287,14 +294,17 @@ impl Database {
         due_date: Option<&str>,
         parent_id: Option<&str>,
         weight: i64,
+        tags: Option<Vec<String>>,
     ) -> Result<TodoItem> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
+        
+        let tags_json = tags.as_ref().map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".to_string()));
 
         conn.execute(
-            "INSERT INTO todos (id, title, description, status, priority, scope, due_date, parent_id, weight, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            rusqlite::params![id, title, description, priority, scope, due_date, parent_id, weight, &now, &now],
+            "INSERT INTO todos (id, title, description, status, priority, scope, due_date, parent_id, weight, tags, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            rusqlite::params![id, title, description, priority, scope, due_date, parent_id, weight, tags_json, &now, &now],
         )?;
 
         Ok(TodoItem {
@@ -307,6 +317,7 @@ impl Database {
             due_date: due_date.map(|s| s.to_string()),
             parent_id: parent_id.map(|s| s.to_string()),
             weight,
+            tags,
             created_at: now.clone(),
             updated_at: now,
             progress: None,
@@ -368,7 +379,7 @@ impl Database {
         };
 
         let query = format!(
-            "SELECT id, title, description, status, priority, scope, due_date, parent_id, weight, created_at, updated_at \
+            "SELECT id, title, description, status, priority, scope, due_date, parent_id, weight, tags, created_at, updated_at \
              FROM todos {} ORDER BY \
              CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END, \
              CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, \
@@ -381,6 +392,8 @@ impl Database {
             .query_map(rusqlite::params_from_iter(params), |row| {
                 let id: String = row.get(0)?;
                 let parent_id: Option<String> = row.get(7)?;
+                let tags_json: Option<String> = row.get(9)?;
+                let tags = tags_json.and_then(|s| serde_json::from_str(&s).ok());
                 
                 Ok(TodoItem {
                     id: id.clone(),
@@ -392,8 +405,9 @@ impl Database {
                     due_date: row.get(6)?,
                     parent_id,
                     weight: row.get(8)?,
-                    created_at: row.get(9)?,
-                    updated_at: row.get(10)?,
+                    tags,
+                    created_at: row.get(10)?,
+                    updated_at: row.get(11)?,
                     progress: None,
                     subtasks: None,
                 })
@@ -430,15 +444,19 @@ impl Database {
         priority: Option<&str>,
         scope: Option<&str>,
         due_date: Option<&str>,
+        tags: Option<Vec<String>>,
     ) -> Result<TodoItem> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
         // Fetch current values first
         let mut stmt = conn.prepare(
-            "SELECT id, title, description, status, priority, scope, due_date, parent_id, weight, created_at, updated_at FROM todos WHERE id = ?1"
+            "SELECT id, title, description, status, priority, scope, due_date, parent_id, weight, tags, created_at, updated_at FROM todos WHERE id = ?1"
         )?;
         let current = stmt.query_row([id], |row| {
+            let tags_json: Option<String> = row.get(9)?;
+            let tags = tags_json.and_then(|s| serde_json::from_str(&s).ok());
+            
             Ok(TodoItem {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -449,8 +467,9 @@ impl Database {
                 due_date: row.get(6)?,
                 parent_id: row.get(7)?,
                 weight: row.get(8)?,
-                created_at: row.get(9)?,
-                updated_at: row.get(10)?,
+                tags,
+                created_at: row.get(10)?,
+                updated_at: row.get(11)?,
                 progress: None,
                 subtasks: None,
             })
@@ -461,10 +480,12 @@ impl Database {
         let new_priority = priority.unwrap_or(&current.priority);
         let new_scope = scope.unwrap_or(&current.scope);
         let new_due_date = due_date.or(current.due_date.as_deref());
+        let new_tags = tags.or(current.tags.clone());
+        let new_tags_json = new_tags.as_ref().map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".to_string()));
 
         conn.execute(
-            "UPDATE todos SET title = ?1, description = ?2, priority = ?3, scope = ?4, due_date = ?5, updated_at = ?6 WHERE id = ?7",
-            rusqlite::params![new_title, new_description, new_priority, new_scope, new_due_date, &now, id],
+            "UPDATE todos SET title = ?1, description = ?2, priority = ?3, scope = ?4, due_date = ?5, tags = ?6, updated_at = ?7 WHERE id = ?8",
+            rusqlite::params![new_title, new_description, new_priority, new_scope, new_due_date, new_tags_json, &now, id],
         )?;
 
         Ok(TodoItem {
@@ -477,6 +498,7 @@ impl Database {
             due_date: new_due_date.map(|s| s.to_string()),
             parent_id: current.parent_id,
             weight: current.weight,
+            tags: new_tags,
             created_at: current.created_at,
             updated_at: now,
             progress: None,

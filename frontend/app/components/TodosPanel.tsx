@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { Trash2, CheckCircle2, Circle, Clock, Target, CalendarDays, ChevronDown, ChevronRight, BarChart3 } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { TodoItem } from '../types'
@@ -20,12 +20,9 @@ const SCOPE_OPTIONS = [
 
 export function TodosPanel() {
   const [todos, setTodos] = useState<TodoItem[]>([])
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [priority, setPriority] = useState('medium')
-  const [scope, setScope] = useState('short_term')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [scopeFilter, setScopeFilter] = useState<string>('all')
+  const [expandedTasks, setExpandedTasks] = useState<Set<string>>(new Set())
 
   const loadTodos = useCallback(async () => {
     try {
@@ -33,6 +30,13 @@ export function TodosPanel() {
       const scopeParam = scopeFilter === 'all' ? null : scopeFilter
       const items = await invoke<TodoItem[]>('list_todos', { status, scope: scopeParam })
       setTodos(items)
+      
+      // Auto-expand all tasks by default
+      const parentIds = items.filter(t => !t.parent_id).map(t => t.id)
+      setExpandedTasks(prev => {
+        if (prev.size === 0) return new Set(parentIds)
+        return prev
+      })
     } catch (error) {
       console.error('加载 TODO 失败:', error)
     }
@@ -58,26 +62,6 @@ export function TodosPanel() {
     }
   }, [loadTodos])
 
-  const handleCreate = async () => {
-    if (!title.trim()) return
-    try {
-      await invoke('create_todo', {
-        title,
-        description: description || null,
-        priority,
-        scope,
-        dueDate: null,
-      })
-      setTitle('')
-      setDescription('')
-      setPriority('medium')
-      setScope('short_term')
-      await loadTodos()
-    } catch (error) {
-      console.error('创建 TODO 失败:', error)
-    }
-  }
-
   const handleStatusChange = async (id: string, newStatus: string) => {
     try {
       await invoke('update_todo_status', { id, status: newStatus })
@@ -88,6 +72,7 @@ export function TodosPanel() {
   }
 
   const handleDelete = async (id: string) => {
+    if (!window.confirm('确定要删除该任务吗？')) return
     try {
       await invoke('delete_todo', { id })
       await loadTodos()
@@ -96,194 +81,241 @@ export function TodosPanel() {
     }
   }
 
-  return (
-    <div className="max-w-5xl mx-auto">
-      <h1 className="text-5xl font-serif font-medium mb-2 tracking-tight">任务列表</h1>
-      <p className="text-[#86868B] mb-10 font-medium">管理你的待办事项，也可以直接让 Stella 帮你操作</p>
+  const toggleExpand = (id: string) => {
+    setExpandedTasks(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
-      <div className="apple-card p-8 mb-6 space-y-4">
-        <h2 className="text-xl font-medium">新建任务</h2>
-        <input
-          type="text"
-          value={title}
-          onChange={e => setTitle(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && handleCreate()}
-          placeholder="任务标题"
-          className="w-full px-4 py-3 bg-[#F9F9FB] border border-[#E8E8ED] rounded-xl focus:outline-none focus:ring-2 focus:ring-black/10"
-        />
-        <textarea
-          value={description}
-          onChange={e => setDescription(e.target.value)}
-          placeholder="描述（可选）"
-          rows={3}
-          className="w-full px-4 py-3 bg-[#F9F9FB] border border-[#E8E8ED] rounded-xl focus:outline-none focus:ring-2 focus:ring-black/10 resize-none"
-        />
-        <div className="flex gap-3">
-          <select
-            value={priority}
-            onChange={e => setPriority(e.target.value)}
-            className="px-4 py-3 bg-[#F9F9FB] border border-[#E8E8ED] rounded-xl focus:outline-none focus:ring-2 focus:ring-black/10"
-          >
-            <option value="low">低优先级</option>
-            <option value="medium">中优先级</option>
-            <option value="high">高优先级</option>
-          </select>
-          <select
-            value={scope}
-            onChange={e => setScope(e.target.value)}
-            className="px-4 py-3 bg-[#F9F9FB] border border-[#E8E8ED] rounded-xl focus:outline-none focus:ring-2 focus:ring-black/10"
-          >
-            <option value="short_term">短期</option>
-            <option value="long_term">长期</option>
-          </select>
-          <button
-            onClick={handleCreate}
-            className="px-6 py-3 rounded-xl bg-black text-white hover:bg-[#1D1D1F] transition-colors"
-          >
-            创建
-          </button>
+  // 计算任务指标
+  const parentTodos = todos.filter(t => !t.parent_id)
+  const allSubtasks = todos.filter(t => t.parent_id)
+  
+  const completedTasksCount = todos.filter(t => t.status === 'completed').length
+  const totalTasksCount = todos.length
+
+  return (
+    <div className="max-w-4xl mx-auto pb-20">
+      <div className="mb-10">
+        <h1 className="text-4xl font-serif font-medium mb-3 tracking-tight">任务大厅</h1>
+        <div className="flex items-center gap-4 text-[#86868B] text-sm">
+          <p>Stella 专属任务代理为您服务</p>
+          <div className="h-4 w-[1px] bg-[#E8E8ED]"></div>
+          <p className="flex items-center gap-1"><BarChart3 size={14} /> 完成度: {totalTasksCount > 0 ? Math.round((completedTasksCount / totalTasksCount) * 100) : 0}% ({completedTasksCount}/{totalTasksCount})</p>
         </div>
       </div>
 
-      <div className="mb-3 flex gap-2 flex-wrap">
-        {STATUS_OPTIONS.map(s => (
-          <button
-            key={s.key}
-            onClick={() => setStatusFilter(s.key)}
-            className={`px-4 py-2 rounded-xl text-sm transition-colors ${
-              statusFilter === s.key
-                ? 'bg-black text-white'
-                : 'bg-white border border-[#E8E8ED] text-[#86868B] hover:text-black'
-            }`}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="mb-4 flex gap-2 flex-wrap">
-        {SCOPE_OPTIONS.map(s => (
-          <button
-            key={s.key}
-            onClick={() => setScopeFilter(s.key)}
-            className={`px-4 py-2 rounded-xl text-sm transition-colors ${
-              scopeFilter === s.key
-                ? 'bg-black text-white'
-                : 'bg-white border border-[#E8E8ED] text-[#86868B] hover:text-black'
-            }`}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="space-y-3">
-        {todos.filter(t => !t.parent_id).map(todo => (
-          <div key={todo.id}>
-            <div className="apple-card p-5 flex items-start justify-between gap-4">
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <h3 className="font-medium text-lg truncate">{todo.title}</h3>
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0 ${
-                      todo.priority === 'high'
-                        ? 'bg-red-50 text-red-600'
-                        : todo.priority === 'medium'
-                        ? 'bg-yellow-50 text-yellow-700'
-                        : 'bg-[#F5F5F7] text-[#86868B]'
-                    }`}
-                  >
-                    {todo.priority === 'high' ? '高' : todo.priority === 'medium' ? '中' : '低'}
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0 bg-[#F5F5F7] text-[#86868B]">
-                    {todo.scope === 'long_term' ? '长期' : '短期'}
-                  </span>
-                  {todo.progress !== undefined && todo.progress !== null && (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0 bg-blue-50 text-blue-600">
-                      {todo.progress.toFixed(0)}%
-                    </span>
-                  )}
-                </div>
-                {todo.description && <p className="text-sm text-[#86868B] mt-1">{todo.description}</p>}
-                {todo.progress !== undefined && todo.progress !== null && (
-                  <div className="mt-2 w-full bg-[#F5F5F7] rounded-full h-1.5">
-                    <div 
-                      className="bg-blue-600 h-1.5 rounded-full transition-all duration-300"
-                      style={{ width: `${todo.progress}%` }}
-                    />
-                  </div>
-                )}
-                <p className="text-xs text-[#86868B] mt-2">{new Date(todo.created_at).toLocaleString('zh-CN')}</p>
-              </div>
-              <div className="flex gap-2 items-center shrink-0">
-                <select
-                  value={todo.status}
-                  onChange={e => handleStatusChange(todo.id, e.target.value)}
-                  className="px-3 py-2 text-xs bg-[#F9F9FB] border border-[#E8E8ED] rounded-lg"
-                >
-                  <option value="pending">待办</option>
-                  <option value="in_progress">进行中</option>
-                  <option value="completed">已完成</option>
-                  <option value="cancelled">已取消</option>
-                </select>
-                <button
-                  onClick={() => handleDelete(todo.id)}
-                  className="p-2 rounded-lg text-[#86868B] hover:text-red-600 hover:bg-red-50 transition-colors"
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            </div>
-            
-            {/* Subtasks */}
-            {todos.filter(st => st.parent_id === todo.id).map(subtask => (
-              <div key={subtask.id} className="ml-8 mt-2 apple-card p-4 flex items-start justify-between gap-4 bg-[#FAFAFC]">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[#86868B] text-xs">└</span>
-                    <h4 className="font-medium text-sm truncate">{subtask.title}</h4>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0 ${
-                        subtask.priority === 'high'
-                          ? 'bg-red-50 text-red-600'
-                          : subtask.priority === 'medium'
-                          ? 'bg-yellow-50 text-yellow-700'
-                          : 'bg-[#F5F5F7] text-[#86868B]'
-                      }`}
-                    >
-                      {subtask.priority === 'high' ? '高' : subtask.priority === 'medium' ? '中' : '低'}
-                    </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0 bg-[#F5F5F7] text-[#86868B]">
-                      权重: {subtask.weight}
-                    </span>
-                  </div>
-                  {subtask.description && <p className="text-xs text-[#86868B] mt-1 ml-4">{subtask.description}</p>}
-                </div>
-                <div className="flex gap-2 items-center shrink-0">
-                  <select
-                    value={subtask.status}
-                    onChange={e => handleStatusChange(subtask.id, e.target.value)}
-                    className="px-2 py-1 text-xs bg-white border border-[#E8E8ED] rounded-lg"
-                  >
-                    <option value="pending">待办</option>
-                    <option value="in_progress">进行中</option>
-                    <option value="completed">已完成</option>
-                    <option value="cancelled">已取消</option>
-                  </select>
-                  <button
-                    onClick={() => handleDelete(subtask.id)}
-                    className="p-1.5 rounded-lg text-[#86868B] hover:text-red-600 hover:bg-red-50 transition-colors"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
+      <div className="flex flex-col gap-6">
+        {/* 过滤器 */}
+        <div className="apple-card p-4 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between bg-white/50 backdrop-blur-xl">
+          <div className="flex gap-2 flex-wrap">
+            {STATUS_OPTIONS.map(s => (
+              <button
+                key={s.key}
+                onClick={() => setStatusFilter(s.key)}
+                className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all ${
+                  statusFilter === s.key
+                    ? 'bg-black text-white shadow-md'
+                    : 'bg-transparent text-[#86868B] hover:bg-[#F5F5F7] hover:text-black'
+                }`}
+              >
+                {s.label}
+              </button>
             ))}
           </div>
-        ))}
-        {todos.filter(t => !t.parent_id).length === 0 && (
-          <div className="apple-card p-10 text-center text-[#86868B]">暂无任务</div>
-        )}
+          <div className="flex gap-2 flex-wrap sm: border-l border-[#E8E8ED] sm:pl-4">
+            {SCOPE_OPTIONS.map(s => (
+              <button
+                key={s.key}
+                onClick={() => setScopeFilter(s.key)}
+                className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all ${
+                  scopeFilter === s.key
+                    ? 'bg-black text-white shadow-md'
+                    : 'bg-transparent text-[#86868B] hover:bg-[#F5F5F7] hover:text-black'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 任务列表 */}
+        <div className="space-y-4">
+          {parentTodos.map(todo => {
+            const subtasks = allSubtasks.filter(st => st.parent_id === todo.id)
+            const hasSubtasks = subtasks.length > 0
+            const isExpanded = expandedTasks.has(todo.id)
+            
+            // 计算进度
+            const totalWeight = subtasks.reduce((acc, st) => acc + (st.weight || 1), 0)
+            const completedWeight = subtasks.filter(st => st.status === 'completed').reduce((acc, st) => acc + (st.weight || 1), 0)
+            const progress = hasSubtasks 
+              ? (totalWeight > 0 ? (completedWeight / totalWeight) * 100 : 0)
+              : (todo.status === 'completed' ? 100 : (todo.status === 'in_progress' ? 50 : 0))
+              
+            const isCompleted = todo.status === 'completed'
+
+            return (
+              <div key={todo.id} className="apple-card overflow-hidden bg-white shadow-sm border border-[#E8E8ED]/60 hover:shadow-md transition-shadow">
+                {/* 任务主行 */}
+                <div className={`p-5 flex items-start gap-4 ${isCompleted ? 'opacity-70' : ''}`}>
+                  <button 
+                    onClick={() => handleStatusChange(todo.id, isCompleted ? 'pending' : 'completed')}
+                    className={`mt-1 shrink-0 transition-colors ${isCompleted ? 'text-green-500' : 'text-[#86868B] hover:text-black'}`}
+                  >
+                    {isCompleted ? <CheckCircle2 size={24} /> : <Circle size={24} />}
+                  </button>
+                  
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-3 mb-1.5">
+                      <h3 className={`font-medium text-lg truncate flex-1 ${isCompleted ? 'line-through text-[#86868B]' : 'text-black'}`}>
+                        {todo.title}
+                      </h3>
+                      {todo.priority === 'high' && <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-50 text-red-600 border border-red-100">紧急</span>}
+                      {todo.priority === 'medium' && <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-yellow-50 text-yellow-700 border border-yellow-100">中优</span>}
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-gray-50 text-gray-600 border border-gray-100">
+                        {todo.scope === 'long_term' ? '长期' : '短期'}
+                      </span>
+                    </div>
+                    
+                    {todo.description && (
+                      <p className={`text-sm mb-3 line-clamp-2 ${isCompleted ? 'text-[#A1A1A6]' : 'text-[#86868B]'}`}>
+                        {todo.description}
+                      </p>
+                    )}
+                    
+                    {todo.tags && todo.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-3">
+                        {todo.tags.map((tag, idx) => (
+                          <span key={idx} className="px-2 py-0.5 text-[10px] font-medium bg-purple-50 text-purple-700 rounded-full">
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    
+                    <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-[#86868B]">
+                      <div className="flex items-center gap-1.5">
+                        <Clock size={14} />
+                        <span>{new Date(todo.created_at).toLocaleDateString('zh-CN')}</span>
+                      </div>
+                      
+                      {hasSubtasks && (
+                        <button 
+                          onClick={() => toggleExpand(todo.id)}
+                          className={`flex items-center gap-1.5 px-2 py-1 rounded-md transition-colors ${
+                            isCompleted ? 'bg-green-50 text-green-700 hover:bg-green-100' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                          }`}
+                        >
+                          <Target size={14} />
+                          <span>{subtasks.filter(s => s.status === 'completed').length}/{subtasks.length} 子任务</span>
+                          {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        </button>
+                      )}
+
+                      <div className="flex items-center gap-2 flex-1 min-w-[12rem] max-w-xs ml-auto">
+                        <span className="text-[10px] w-6 text-right">{Math.round(progress)}%</span>
+                        <div className="flex-1 h-2 bg-[#F5F5F7] rounded-full overflow-hidden">
+                          <div 
+                            className={`h-full rounded-full transition-all duration-500 ${isCompleted ? 'bg-green-500' : 'bg-blue-600'}`}
+                            style={{ width: `${progress}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      value={todo.status}
+                      onChange={e => handleStatusChange(todo.id, e.target.value)}
+                      className="px-2.5 py-1.5 text-xs bg-[#F5F5F7] border-none rounded-lg text-[#86868B] cursor-pointer hover:bg-[#E8E8ED] hover:text-black transition-colors focus:ring-0"
+                    >
+                      <option value="pending">待办</option>
+                      <option value="in_progress">进行中</option>
+                      <option value="completed">已完成</option>
+                      <option value="cancelled">已取消</option>
+                    </select>
+                    <button
+                      onClick={() => handleDelete(todo.id)}
+                      className="p-1.5 rounded-lg text-[#86868B] hover:text-red-500 hover:bg-red-50 transition-colors"
+                      title="删除任务"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 子任务列表 */}
+                {hasSubtasks && isExpanded && (
+                  <div className="bg-[#F9F9FB] border-t border-[#E8E8ED]/60 p-4 pl-14">
+                    <div className="space-y-2">
+                      {subtasks.map(subtask => {
+                        const isSubtaskCompleted = subtask.status === 'completed'
+                        return (
+                          <div key={subtask.id} className={`group flex items-start justify-between gap-3 p-2.5 bg-white rounded-xl border border-[#E8E8ED]/60 hover:border-[#D2D2D7] transition-colors ${
+                            isSubtaskCompleted ? 'opacity-70' : ''
+                          }`}>
+                            <button 
+                              onClick={() => handleStatusChange(subtask.id, isSubtaskCompleted ? 'pending' : 'completed')}
+                              className={`mt-0.5 shrink-0 transition-colors ${isSubtaskCompleted ? 'text-green-500' : 'text-[#86868B] hover:text-black'}`}
+                            >
+                              {isSubtaskCompleted ? <CheckCircle2 size={16} /> : <Circle size={16} />}
+                            </button>
+                            
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2">
+                                <h4 className={`font-medium text-sm truncate ${isSubtaskCompleted ? 'line-through text-[#86868B]' : 'text-black'}`}>
+                                  {subtask.title}
+                                </h4>
+                                {subtask.priority === 'high' && <span className="w-1.5 h-1.5 rounded-full bg-red-500" title="高优" />}
+                              </div>
+                              {subtask.description && (
+                                <p className="text-xs text-[#86868B] mt-1 truncate">{subtask.description}</p>
+                              )}
+                            </div>
+                            
+                            <div className="flex items-center gap-2 shrink-0 md:opacity-0 group-hover:opacity-100 transition-opacity">
+                              <span className="text-[10px] text-[#A1A1A6] mr-1 border border-[#E8E8ED] px-1.5 py-0.5 rounded">权: {subtask.weight}</span>
+                              <select
+                                value={subtask.status}
+                                onChange={e => handleStatusChange(subtask.id, e.target.value)}
+                                className="px-2 py-1 text-[11px] bg-[#F5F5F7] rounded-md text-[#86868B] cursor-pointer"
+                              >
+                                <option value="pending">待办</option>
+                                <option value="in_progress">进行中</option>
+                                <option value="completed">已完成</option>
+                                <option value="cancelled">取消</option>
+                              </select>
+                              <button
+                                onClick={() => handleDelete(subtask.id)}
+                                className="p-1 text-[#86868B] hover:text-red-500 transition-colors"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          
+          {parentTodos.length === 0 && (
+            <div className="apple-card p-16 flex flex-col items-center justify-center text-[#86868B] bg-white/50 backdrop-blur-xl border-dashed">
+              <CalendarDays size={48} className="text-[#D2D2D7] mb-4" strokeWidth={1} />
+              <p className="text-lg font-medium text-black mb-1">所有任务已清空</p>
+              <p className="text-sm border shadow-sm px-4 py-2 mt-2 rounded bg-[#FAFAFC]">你可以召唤 Stella 为你安排新的计划</p>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )

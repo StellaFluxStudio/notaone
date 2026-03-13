@@ -17,6 +17,7 @@ tools:
 - 创建任务：调用 `todo_create`，priority 默认 medium，scope 默认 short_term；用户提到长期目标/长期计划时用 long_term
   - 支持子任务：如果用户要为某个任务创建子任务，传入 `parent_id`（父任务的 id）
   - 权重设置：子任务可以设置 `weight`（默认为 1），用于计算父任务完成进度
+  - 标签功能：可以添加 `tags` 数组，如 `["工作", "紧急"]`，方便分类和筛选
   - 示例：创建长期任务"完成项目 A"，然后创建 3 个子任务，权重分别为 2、3、1
 - 查看任务：调用 `todo_list`，可按 status 过滤（pending / in_progress / completed / cancelled）和 scope 过滤（short_term / long_term）
   - 返回结果中，父任务会包含 `progress` 字段（0-100），表示子任务完成百分比

@@ -245,7 +245,8 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
                         "scope": { "type": "string", "enum": ["short_term", "long_term"], "description": "短期或长期任务" },
                         "due_date": { "type": "string", "description": "截止日期" },
                         "parent_id": { "type": "string", "description": "父任务ID，如果是子任务则填写" },
-                        "weight": { "type": "integer", "description": "权重，用于计算父任务进度，默认为1" }
+                        "weight": { "type": "integer", "description": "权重，用于计算父任务进度，默认为1" },
+                        "tags": { "type": "array", "items": { "type": "string" }, "description": "标签列表，如 [\"工作\", \"紧急\"]" }
                     },
                     "required": ["title"],
                     "additionalProperties": false
@@ -296,7 +297,8 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
                         "description": { "type": "string" },
                         "priority": { "type": "string", "enum": ["low", "medium", "high"] },
                         "scope": { "type": "string", "enum": ["short_term", "long_term"] },
-                        "due_date": { "type": "string" }
+                        "due_date": { "type": "string" },
+                        "tags": { "type": "array", "items": { "type": "string" }, "description": "标签列表" }
                     },
                     "required": ["id"],
                     "additionalProperties": false
@@ -518,6 +520,8 @@ async fn execute_tool_call(
             let due_date = arg_string(&args, "due_date");
             let parent_id = arg_string(&args, "parent_id");
             let weight = args.get("weight").and_then(|v| v.as_i64()).unwrap_or(1);
+            let tags = args.get("tags").and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect());
 
             let todo = {
                 let db = state.db.lock().unwrap();
@@ -531,6 +535,7 @@ async fn execute_tool_call(
                     due_date.as_deref(),
                     parent_id.as_deref(),
                     weight,
+                    tags,
                 )
                 .map_err(|e| e.to_string())?
             };
@@ -585,6 +590,8 @@ async fn execute_tool_call(
                 None
             };
             let due_date = arg_string(&args, "due_date");
+            let tags = args.get("tags").and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect());
 
             let todo = {
                 let db = state.db.lock().unwrap();
@@ -595,6 +602,7 @@ async fn execute_tool_call(
                     priority.as_deref(),
                     scope.as_deref(),
                     due_date.as_deref(),
+                    tags,
                 )
                 .map_err(|e| e.to_string())?
             };
