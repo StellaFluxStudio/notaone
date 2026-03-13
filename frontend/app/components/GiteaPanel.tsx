@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { invoke } from '@tauri-apps/api/core'
-import { GitBranch, GitCommit, Star, GitFork, AlertCircle, Activity, Calendar } from 'lucide-react'
-import { GiteaStats, GiteaRepository, GiteaActivity } from '../types'
+import { GitBranch, GitCommit, Star, GitFork, AlertCircle, Activity, Calendar, TrendingUp, Code, Zap } from 'lucide-react'
+import { GiteaStats, GiteaRepository, GiteaActivity, RepoStats } from '../types'
 
 export function GiteaPanel() {
   const [stats, setStats] = useState<GiteaStats | null>(null)
@@ -106,7 +106,7 @@ export function GiteaPanel() {
       </div>
 
       {/* 统计卡片 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -148,15 +148,143 @@ export function GiteaPanel() {
         >
           <div className="flex items-center gap-3 mb-2">
             <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
-              <Activity size={20} className="text-blue-600" />
+              <Code size={20} className="text-blue-600" />
             </div>
             <div>
-              <div className="text-3xl font-semibold">{stats.heatmap.length}</div>
-              <div className="text-sm text-[#86868B]">活跃时段</div>
+              <div className="text-3xl font-semibold">
+                {(stats.total_additions_week + stats.total_deletions_week).toLocaleString()}
+              </div>
+              <div className="text-sm text-[#86868B]">本周代码变更</div>
+            </div>
+          </div>
+        </motion.div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.3 }}
+          className="apple-card p-6"
+        >
+          <div className="flex items-center gap-3 mb-2">
+            <div className="w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center">
+              <Activity size={20} className="text-orange-600" />
+            </div>
+            <div>
+              <div className="text-3xl font-semibold">{stats.active_days_week}</div>
+              <div className="text-sm text-[#86868B]">活跃天数</div>
             </div>
           </div>
         </motion.div>
       </div>
+
+      {/* 效率指标 */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.4 }}
+          className="apple-card p-6"
+        >
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center">
+              <TrendingUp size={20} className="text-indigo-600" />
+            </div>
+            <h3 className="font-medium">效率指标</h3>
+          </div>
+          <div className="space-y-3">
+            <div className="flex justify-between items-center">
+              <span className="text-sm text-[#86868B]">日均提交</span>
+              <span className="font-semibold">{stats.commits_per_day.toFixed(1)} 次</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-sm text-[#86868B]">单次提交代码量</span>
+              <span className="font-semibold">{stats.lines_per_commit.toFixed(0)} 行</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-sm text-[#86868B]">本周新增</span>
+              <span className="font-semibold text-green-600">+{stats.total_additions_week.toLocaleString()}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-sm text-[#86868B]">本周删除</span>
+              <span className="font-semibold text-red-600">-{stats.total_deletions_week.toLocaleString()}</span>
+            </div>
+          </div>
+        </motion.div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.5 }}
+          className="apple-card p-6"
+        >
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-10 h-10 rounded-full bg-pink-100 flex items-center justify-center">
+              <Zap size={20} className="text-pink-600" />
+            </div>
+            <h3 className="font-medium">本周活跃仓库</h3>
+          </div>
+          <div className="space-y-2">
+            {stats.repo_stats.slice(0, 4).map((repo: RepoStats) => (
+              <div key={repo.repo_full_name} className="flex justify-between items-center">
+                <span className="text-sm text-[#86868B] truncate flex-1">{repo.repo_name}</span>
+                <span className="font-semibold text-sm ml-2">{repo.commits_week} 次</span>
+              </div>
+            ))}
+            {stats.repo_stats.length === 0 && (
+              <div className="text-sm text-[#86868B]">本周暂无提交</div>
+            )}
+          </div>
+        </motion.div>
+      </div>
+
+      {/* 仓库代码量统计 */}
+      {stats.repo_stats.length > 0 && (
+        <div className="apple-card p-8">
+          <h2 className="text-xl font-medium mb-6 flex items-center gap-2">
+            <Code size={20} />
+            仓库代码量统计（本周）
+          </h2>
+          <div className="space-y-4">
+            {stats.repo_stats.map((repo: RepoStats) => (
+              <motion.div
+                key={repo.repo_full_name}
+                initial={{ opacity: 0, x: -20 }}
+                animate={{ opacity: 1, x: 0 }}
+                className="border border-[#E8E8ED] rounded-xl p-4"
+              >
+                <div className="flex items-start justify-between mb-3">
+                  <div>
+                    <h3 className="font-medium">{repo.repo_name}</h3>
+                    <p className="text-xs text-[#86868B] mt-1">{repo.repo_full_name}</p>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-sm font-medium">{repo.commits_week} 次提交</div>
+                    {repo.last_commit_date && (
+                      <div className="text-xs text-[#86868B] mt-1">
+                        {formatDate(repo.last_commit_date)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-4 text-sm">
+                  <div>
+                    <div className="text-[#86868B]">新增</div>
+                    <div className="font-semibold text-green-600">+{repo.additions_week.toLocaleString()}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#86868B]">删除</div>
+                    <div className="font-semibold text-red-600">-{repo.deletions_week.toLocaleString()}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#86868B]">总变更</div>
+                    <div className="font-semibold">{repo.total_changes_week.toLocaleString()}</div>
+                  </div>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 主要仓库 */}
       <div className="apple-card p-8">

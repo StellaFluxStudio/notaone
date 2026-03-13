@@ -162,9 +162,23 @@ export interface GiteaStats {
   total_commits_week: number
   total_additions_week: number
   total_deletions_week: number
+  commits_per_day: number
+  lines_per_commit: number
+  active_days_week: number
   top_repos: GiteaRepository[]
+  repo_stats: RepoStats[]
   recent_activities: GiteaActivity[]
   heatmap: GiteaHeatmapPoint[]
+}
+
+export interface RepoStats {
+  repo_name: string
+  repo_full_name: string
+  commits_week: number
+  additions_week: number
+  deletions_week: number
+  total_changes_week: number
+  last_commit_date: string | null
 }
 
 export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron' | 'gitea'

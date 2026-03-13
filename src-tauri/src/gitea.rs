@@ -88,9 +88,25 @@ pub struct GiteaStats {
     pub total_commits_week: i64,
     pub total_additions_week: i64,
     pub total_deletions_week: i64,
+    pub commits_per_day: f64,
+    pub lines_per_commit: f64,
+    pub active_days_week: i64,
     pub top_repos: Vec<GiteaRepository>,
+    pub repo_stats: Vec<RepoStats>,
     pub recent_activities: Vec<GiteaActivity>,
     pub heatmap: Vec<GiteaHeatmapPoint>,
+}
+
+// Per-repository statistics
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct RepoStats {
+    pub repo_name: String,
+    pub repo_full_name: String,
+    pub commits_week: i64,
+    pub additions_week: i64,
+    pub deletions_week: i64,
+    pub total_changes_week: i64,
+    pub last_commit_date: Option<String>,
 }
 
 pub async fn fetch_user(gitea_url: &str, token: &str) -> Result<GiteaUser, Box<dyn std::error::Error>> {
@@ -214,32 +230,108 @@ pub async fn fetch_stats(gitea_url: &str, token: &str) -> Result<GiteaStats, Box
     // Fetch recent activities
     let recent_activities = fetch_activities(gitea_url, token, &user.login, 20).await?;
     
-    // Calculate weekly commit stats from recent activities
+    // Calculate time boundaries
     let now = chrono::Utc::now().timestamp();
     let week_ago = now - (7 * 24 * 60 * 60);
     
-    let total_commits_week = recent_activities.iter()
-        .filter(|a| {
-            if let Ok(created) = chrono::DateTime::parse_from_rfc3339(&a.created) {
-                created.timestamp() >= week_ago
-            } else {
-                false
-            }
-        })
-        .filter(|a| a.op_type == "commit_repo")
-        .count() as i64;
+    // Fetch detailed commit stats for each repo
+    let mut repo_stats = Vec::new();
+    let mut total_commits_week = 0;
+    let mut total_additions_week = 0;
+    let mut total_deletions_week = 0;
+    let mut commit_dates = std::collections::HashSet::new();
     
-    // For additions/deletions, we'd need to fetch commit details
-    // For now, return 0 as placeholder - can be enhanced later
-    let total_additions_week = 0;
-    let total_deletions_week = 0;
+    for repo in &repos {
+        // Parse owner and repo name from full_name
+        let parts: Vec<&str> = repo.full_name.split('/').collect();
+        if parts.len() != 2 {
+            continue;
+        }
+        let owner = parts[0];
+        let repo_name = parts[1];
+        
+        // Fetch recent commits with stats for this repo
+        match fetch_repo_commits(gitea_url, token, owner, repo_name, 50).await {
+            Ok(commits) => {
+                let mut repo_commits = 0;
+                let mut repo_additions = 0;
+                let mut repo_deletions = 0;
+                let mut last_commit_date: Option<String> = None;
+                
+                for commit in commits {
+                    // Parse commit date
+                    if let Ok(commit_time) = chrono::DateTime::parse_from_rfc3339(&commit.commit.author.date) {
+                        let commit_timestamp = commit_time.timestamp();
+                        
+                        // Check if within last week
+                        if commit_timestamp >= week_ago {
+                            repo_commits += 1;
+                            total_commits_week += 1;
+                            
+                            // Track unique active days
+                            let date_str = commit_time.format("%Y-%m-%d").to_string();
+                            commit_dates.insert(date_str);
+                            
+                            // Add stats if available
+                            if let Some(stats) = &commit.stats {
+                                repo_additions += stats.additions;
+                                repo_deletions += stats.deletions;
+                                total_additions_week += stats.additions;
+                                total_deletions_week += stats.deletions;
+                            }
+                            
+                            // Track last commit date
+                            if last_commit_date.is_none() {
+                                last_commit_date = Some(commit.commit.author.date.clone());
+                            }
+                        }
+                    }
+                }
+                
+                if repo_commits > 0 {
+                    repo_stats.push(RepoStats {
+                        repo_name: repo.name.clone(),
+                        repo_full_name: repo.full_name.clone(),
+                        commits_week: repo_commits,
+                        additions_week: repo_additions,
+                        deletions_week: repo_deletions,
+                        total_changes_week: repo_additions + repo_deletions,
+                        last_commit_date,
+                    });
+                }
+            }
+            Err(e) => {
+                eprintln!("Failed to fetch commits for {}: {}", repo.full_name, e);
+            }
+        }
+    }
+    
+    // Sort repo_stats by total changes
+    repo_stats.sort_by(|a, b| b.total_changes_week.cmp(&a.total_changes_week));
+    
+    // Calculate efficiency metrics
+    let active_days_week = commit_dates.len() as i64;
+    let commits_per_day = if active_days_week > 0 {
+        total_commits_week as f64 / active_days_week as f64
+    } else {
+        0.0
+    };
+    let lines_per_commit = if total_commits_week > 0 {
+        (total_additions_week + total_deletions_week) as f64 / total_commits_week as f64
+    } else {
+        0.0
+    };
     
     Ok(GiteaStats {
         total_repos,
         total_commits_week,
         total_additions_week,
         total_deletions_week,
+        commits_per_day,
+        lines_per_commit,
+        active_days_week,
         top_repos,
+        repo_stats,
         recent_activities,
         heatmap,
     })
