@@ -808,24 +808,64 @@ pub async fn send_message(
 
     let mut api_messages: Vec<ApiMessage> = Vec::new();
     
+    // Load personalization files (me.md and master.md)
+    let me_content = {
+        let me_path = workspace.join(".pi").join("me.md");
+        if me_path.exists() {
+            std::fs::read_to_string(&me_path).ok()
+        } else {
+            None
+        }
+    };
+    
+    let master_content = {
+        let master_path = workspace.join(".pi").join("master.md");
+        if master_path.exists() {
+            std::fs::read_to_string(&master_path).ok()
+        } else {
+            None
+        }
+    };
+    
+    // Build system prompt with personalization context
+    let mut system_prompt = String::from(
+        "You are Stella, a task management assistant. You have access to skills that provide specialized tools.\n\n"
+    );
+    
+    // Inject me.md (AI's self-awareness)
+    if let Some(me) = me_content {
+        system_prompt.push_str("# YOUR SELF-AWARENESS (me.md)\n");
+        system_prompt.push_str(&me);
+        system_prompt.push_str("\n\n");
+    }
+    
+    // Inject master.md (knowledge about the user)
+    if let Some(master) = master_content {
+        system_prompt.push_str("# YOUR KNOWLEDGE ABOUT THE USER (master.md)\n");
+        system_prompt.push_str(&master);
+        system_prompt.push_str("\n\n");
+    }
+    
+    system_prompt.push_str(
+        "IMPORTANT RULES:\n\
+        1. You start with only two tools: skill_list and skill_load\n\
+        2. To use any other tools (like todo_create, todo_list, etc.), you MUST first:\n\
+           - Call skill_load with the skill name to activate its tools\n\
+           - After loading, immediately call the required tool in the SAME response if possible, or in the next iteration\n\
+        3. Do NOT output explanatory text when loading skills - just load and use them\n\
+        4. Only provide a final text response after all tool operations are complete\n\
+        5. When you learn new information about yourself or the user, update me.md or master.md using file_write/file_append\n\n\
+        Example workflow:\n\
+        User: \"Create a todo for me\"\n\
+        Step 1: Call skill_load(\"todo-manager\")\n\
+        Step 2: Call todo_create(...)\n\
+        Step 3: Provide final response to user"
+    );
+    
     // Add system prompt explaining skill loading mechanism
     api_messages.push(ApiMessage {
         role: "system".to_string(),
-        content: Some(
-            "You are a task management assistant. You have access to skills that provide specialized tools.\n\n\
-            IMPORTANT RULES:\n\
-            1. You start with only two tools: skill_list and skill_load\n\
-            2. To use any other tools (like todo_create, todo_list, etc.), you MUST first:\n\
-               - Call skill_load with the skill name to activate its tools\n\
-               - After loading, immediately call the required tool in the SAME response if possible, or in the next iteration\n\
-            3. Do NOT output explanatory text when loading skills - just load and use them\n\
-            4. Only provide a final text response after all tool operations are complete\n\n\
-            Example workflow:\n\
-            User: \"Create a todo for me\"\n\
-            Step 1: Call skill_load(\"todo-manager\")\n\
-            Step 2: Call todo_create(...)\n\
-            Step 3: Provide final response to user".to_string()
-        ),
+        content: Some(system_prompt),
         tool_call_id: None,
         tool_calls: None,
     });
