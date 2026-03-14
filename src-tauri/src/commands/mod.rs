@@ -8,3 +8,4 @@ pub mod wakapi;
 pub mod gitea;
 pub mod notes;
 pub mod model_config;
+pub mod cache;

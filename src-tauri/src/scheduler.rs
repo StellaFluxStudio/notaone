@@ -234,3 +234,117 @@ pub fn execute_auto_title_sessions_sync(app_state: &crate::state::AppState) -> R
         tokio::runtime::Handle::current().block_on(execute_auto_title_sessions(app_state))
     })
 }
+
+/// Execute cache refresh task
+pub async fn execute_cache_refresh(app_state: &crate::state::AppState) -> Result<String, String> {
+    eprintln!("[CacheRefresh] Starting cache refresh task...");
+    
+    let mut refreshed = Vec::new();
+    let mut failed = Vec::new();
+
+    // Refresh Gitea cache
+    match refresh_gitea_cache(app_state).await {
+        Ok(_) => {
+            eprintln!("[CacheRefresh] ✓ Gitea cache refreshed");
+            refreshed.push("Gitea");
+        }
+        Err(e) => {
+            eprintln!("[CacheRefresh] ✗ Gitea refresh failed: {}", e);
+            failed.push(format!("Gitea: {}", e));
+        }
+    }
+
+    // Refresh Wakapi cache
+    match refresh_wakapi_cache(app_state).await {
+        Ok(_) => {
+            eprintln!("[CacheRefresh] ✓ Wakapi cache refreshed");
+            refreshed.push("Wakapi");
+        }
+        Err(e) => {
+            eprintln!("[CacheRefresh] ✗ Wakapi refresh failed: {}", e);
+            failed.push(format!("Wakapi: {}", e));
+        }
+    }
+
+    // Clean up expired cache
+    {
+        let db = app_state.db.lock().unwrap();
+        if let Err(e) = db.clear_expired_cache() {
+            eprintln!("[CacheRefresh] ✗ Failed to clear expired cache: {}", e);
+        } else {
+            eprintln!("[CacheRefresh] ✓ Expired cache cleared");
+        }
+    }
+
+    let summary = if failed.is_empty() {
+        format!("Successfully refreshed: {}", refreshed.join(", "))
+    } else {
+        format!("Refreshed: {}. Failed: {}", refreshed.join(", "), failed.join("; "))
+    };
+
+    eprintln!("[CacheRefresh] Task completed: {}", summary);
+    Ok(summary)
+}
+
+async fn refresh_gitea_cache(app_state: &crate::state::AppState) -> Result<(), String> {
+    let (gitea_url, gitea_token) = {
+        let db = app_state.db.lock().unwrap();
+        let config = db.get_config()
+            .map_err(|e| e.to_string())?
+            .ok_or("No config found")?;
+        
+        match (config.gitea_url, config.gitea_token) {
+            (Some(url), Some(token)) => (url, token),
+            _ => return Ok(()), // Skip if not configured
+        }
+    };
+
+    // Fetch and cache stats
+    if let Ok(stats) = crate::gitea::fetch_stats(&gitea_url, &gitea_token).await {
+        let db = app_state.db.lock().unwrap();
+        if let Ok(json) = serde_json::to_string(&stats) {
+            let _ = db.set_cache("gitea_stats", &json, 30);
+        }
+    }
+
+    Ok(())
+}
+
+async fn refresh_wakapi_cache(app_state: &crate::state::AppState) -> Result<(), String> {
+    let (wakapi_url, wakapi_api_key) = {
+        let db = app_state.db.lock().unwrap();
+        let config = db.get_config()
+            .map_err(|e| e.to_string())?
+            .ok_or("No config found")?;
+        
+        match (config.wakapi_url, config.wakapi_api_key) {
+            (Some(url), Some(key)) => (url, key),
+            _ => return Ok(()), // Skip if not configured
+        }
+    };
+
+    // Fetch and cache today's stats
+    if let Ok(stats) = crate::wakapi::fetch_stats(&wakapi_url, &wakapi_api_key, "today").await {
+        let db = app_state.db.lock().unwrap();
+        if let Ok(json) = serde_json::to_string(&stats) {
+            let _ = db.set_cache("wakapi_stats_today", &json, 30);
+        }
+    }
+
+    // Fetch and cache all-time stats
+    if let Ok(all_time) = crate::wakapi::fetch_all_time(&wakapi_url, &wakapi_api_key).await {
+        let db = app_state.db.lock().unwrap();
+        if let Ok(json) = serde_json::to_string(&all_time) {
+            let _ = db.set_cache("wakapi_all_time", &json, 30);
+        }
+    }
+
+    Ok(())
+}
+
+/// Synchronous version for manual trigger
+pub fn execute_cache_refresh_sync(app_state: &crate::state::AppState) -> Result<String, String> {
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(execute_cache_refresh(app_state))
+    })
+}

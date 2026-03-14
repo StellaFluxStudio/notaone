@@ -10,6 +10,7 @@ mod scheduler;
 mod wakapi;
 mod gitea;
 mod api_adapter;
+mod cache_refresher;
 
 use std::sync::Mutex;
 use tauri::Manager;
@@ -34,6 +35,7 @@ use commands::{
     gitea::{update_gitea_config, test_gitea_connection, get_gitea_stats, get_gitea_user, get_gitea_repositories, get_gitea_heatmap, get_gitea_activities},
     notes::{create_folder, list_folders, create_note, list_notes, get_note, update_note, delete_note, search_notes, index_note, reindex_all_notes, debug_search, test_search},
     model_config::{create_model_config, list_model_configs, update_model_config, delete_model_config, set_active_model_config, get_active_model_config},
+    cache::{refresh_cache_on_page_switch},
 };
 use database::Database;
 
@@ -73,14 +75,40 @@ fn main() {
                 eprintln!("索引重建完成：{} 条", indexed);
             }
 
-            app.manage(AppState {
-                db: Mutex::new(db),
+            let app_state = AppState {
+                db: std::sync::Arc::new(Mutex::new(db)),
                 app_data_dir: app_dir,
-                workspace_dir: Mutex::new(workspace_dir.clone()),
-            });
+                workspace_dir: std::sync::Arc::new(Mutex::new(workspace_dir.clone())),
+            };
+
+            app.manage(app_state);
 
             let state = app.state::<AppState>();
             setup_assistant(&app.handle(), &state)?;
+
+            // Create cache refresh scheduled task if not exists
+            {
+                let db = state.db.lock().unwrap();
+                let tasks = db.list_scheduled_tasks().unwrap_or_default();
+                let has_cache_refresh = tasks.iter().any(|t| t.task_type == "cache_refresh");
+                
+                if !has_cache_refresh {
+                    let task_id = uuid::Uuid::new_v4().to_string();
+                    if let Err(e) = db.create_scheduled_task(
+                        &task_id,
+                        "Cache Refresh",
+                        Some("Automatically refresh Gitea and Wakapi cache every 30 minutes"),
+                        "cache_refresh",
+                        "0 */30 * * * *", // Every 30 minutes
+                        true,
+                        None,
+                    ) {
+                        eprintln!("Failed to create cache refresh task: {}", e);
+                    } else {
+                        eprintln!("✓ Created cache refresh scheduled task");
+                    }
+                }
+            }
 
             Ok(())
         })
@@ -161,6 +189,8 @@ fn main() {
             delete_model_config,
             set_active_model_config,
             get_active_model_config,
+            // Cache
+            refresh_cache_on_page_switch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

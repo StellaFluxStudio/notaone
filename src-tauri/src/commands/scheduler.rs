@@ -91,6 +91,9 @@ pub async fn trigger_task_now(
         "auto_title_sessions" => {
             crate::scheduler::execute_auto_title_sessions_sync(state.inner())
         }
+        "cache_refresh" => {
+            crate::scheduler::execute_cache_refresh_sync(state.inner())
+        }
         _ => Err(format!("Unknown task type: {}", task.task_type)),
     };
 

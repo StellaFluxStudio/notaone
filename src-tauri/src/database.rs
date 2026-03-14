@@ -386,6 +386,17 @@ impl Database {
             [],
         )?;
 
+        // Create cache tables for Gitea and Wakapi data
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS data_cache (
+                cache_key TEXT PRIMARY KEY,
+                cache_data TEXT NOT NULL,
+                cached_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )",
+            [],
+        )?;
+
         Ok(())
     }
 
@@ -1581,5 +1592,59 @@ impl Database {
     pub fn get_fts_index_count(&self) -> Result<i64> {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT COUNT(*) FROM notes_fts", [], |row| row.get(0))
+    }
+
+    // Cache management methods
+    pub fn set_cache(&self, key: &str, data: &str, ttl_minutes: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now();
+        let cached_at = now.to_rfc3339();
+        let expires_at = (now + chrono::Duration::minutes(ttl_minutes)).to_rfc3339();
+
+        conn.execute(
+            "INSERT OR REPLACE INTO data_cache (cache_key, cache_data, cached_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![key, data, &cached_at, &expires_at],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn get_cache(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.query_row(
+            "SELECT cache_data FROM data_cache WHERE cache_key = ?1 AND expires_at > ?2",
+            rusqlite::params![key, &now],
+            |row| row.get(0),
+        )
+        .optional()
+    }
+
+    pub fn is_cache_expired(&self, key: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let expired: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM data_cache WHERE cache_key = ?1 AND expires_at <= ?2",
+                rusqlite::params![key, &now],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        Ok(expired.is_some())
+    }
+
+    pub fn clear_expired_cache(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "DELETE FROM data_cache WHERE expires_at <= ?1",
+            rusqlite::params![&now],
+        )?;
+
+        Ok(())
     }
 }
