@@ -1,6 +1,6 @@
+use crate::database::Database;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use crate::database::Database;
 
 pub struct AppState {
     pub db: Mutex<Database>,

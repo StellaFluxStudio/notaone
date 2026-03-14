@@ -1032,6 +1032,7 @@ async fn execute_tool_call(
                     .map_err(|e| e.to_string())?
             };
 
+            let _ = app.emit("note-changed", json!({ "action": "folder_created", "id": folder.id.clone() }));
             Ok(json!({ "ok": true, "folder": folder }))
         }
         "list_folders" => {

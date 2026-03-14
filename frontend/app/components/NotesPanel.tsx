@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { FolderOpen, FileText, Tag, Clock, TrendingUp, ChevronRight, ChevronDown, X, Search, Trash2 } from 'lucide-react'
+import { FolderOpen, FileText, Tag, Clock, TrendingUp, ChevronRight, ChevronDown, X, Search, Trash2, RefreshCw } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { ask } from '@tauri-apps/plugin-dialog'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Note, Folder, NoteSearchResult } from '../types'
@@ -134,12 +135,24 @@ export function NotesPanel() {
   }
 
   const deleteNote = async (noteId: string) => {
-    if (!confirm('确定要删除这条笔记吗？此操作无法撤销。')) {
-      return
-    }
-
+    console.log('删除笔记:', noteId)
+    
     try {
+      const confirmed = await ask('确定要删除这条笔记吗？此操作无法撤销。', {
+        title: '确认删除',
+        kind: 'warning',
+      })
+      
+      console.log('用户选择:', confirmed)
+      
+      if (!confirmed) {
+        console.log('用户取消删除')
+        return
+      }
+
+      console.log('调用 delete_note 命令')
       await invoke('delete_note', { id: noteId })
+      console.log('删除成功')
       setSelectedNoteId(null)
       setSelectedNote(null)
       // note-changed event will trigger reload
@@ -298,11 +311,23 @@ export function NotesPanel() {
 
       {/* 右侧：笔记列表 */}
       <div className="flex-1 overflow-y-auto min-w-0 pr-4 pb-20 pt-2">
-        <div className="mb-8 pl-1">
-          <h1 className="text-4xl font-serif font-medium tracking-tight mb-3">知识库</h1>
-          <p className="text-[13px] text-[#86868B] font-medium">
-            {isSearching ? `找到 ${searchResults.length} 条结果` : `共 ${notes.length} 条笔记`}
-          </p>
+        <div className="mb-8 pl-1 flex items-center justify-between">
+          <div>
+            <h1 className="text-4xl font-serif font-medium tracking-tight mb-3">知识库</h1>
+            <p className="text-[13px] text-[#86868B] font-medium">
+              {isSearching ? `找到 ${searchResults.length} 条结果` : `共 ${notes.length} 条笔记`}
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              loadFolders()
+              loadNotes(selectedFolder)
+            }}
+            className="w-10 h-10 rounded-xl border border-[#E8E8ED]/80 bg-white flex items-center justify-center hover:border-black/20 hover:bg-[#F5F5F7] transition-colors text-[#86868B] hover:text-black shadow-sm"
+            title="刷新"
+          >
+            <RefreshCw size={16} />
+          </button>
         </div>
 
         {/* 搜索框 */}

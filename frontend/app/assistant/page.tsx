@@ -5,10 +5,12 @@ import { v4 as uuidv4 } from 'uuid'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Sparkles, ArrowUp, Plus, PanelRight, Square } from 'lucide-react'
+import { Sparkles, ArrowUp, Plus, PanelRight, Square, Search, MessageSquare } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Session, Message, ModelConfig } from '../types'
+import { Session, Message, ModelConfig, NoteSearchResult } from '../types'
+
+type Mode = 'chat' | 'search'
 
 export default function AssistantWindow() {
   const [messages, setMessages] = useState<Message[]>([])
@@ -18,6 +20,9 @@ export default function AssistantWindow() {
   const [streamingReasoning, setStreamingReasoning] = useState('')
   const [activeSession, setActiveSession] = useState<Session | null>(null)
   const [modelLabel, setModelLabel] = useState('System')
+  const [mode, setMode] = useState<Mode>('chat')
+  const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([])
+  const [isSearching, setIsSearching] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const activeSessionIdRef = useRef<string | null>(null)
@@ -120,6 +125,47 @@ export default function AssistantWindow() {
     }
   }
 
+  const performSearch = async (query: string) => {
+    if (!query.trim()) {
+      setSearchResults([])
+      return
+    }
+
+    setIsSearching(true)
+    try {
+      const results: NoteSearchResult[] = await invoke('search_notes', { query, limit: 10 })
+      setSearchResults(results)
+    } catch (e) {
+      console.error('Search failed:', e)
+      setSearchResults([])
+    } finally {
+      setIsSearching(false)
+    }
+  }
+
+  const toggleMode = () => {
+    const newMode = mode === 'chat' ? 'search' : 'chat'
+    setMode(newMode)
+    if (newMode === 'search') {
+      setSearchResults([])
+      setInputText('')
+    }
+  }
+
+  // 实时搜索（debounce）
+  useEffect(() => {
+    if (mode !== 'search' || !inputText.trim()) {
+      setSearchResults([])
+      return
+    }
+
+    const timer = setTimeout(() => {
+      performSearch(inputText)
+    }, 300)
+
+    return () => clearTimeout(timer)
+  }, [inputText, mode])
+
   const handleSend = async () => {
     if (!inputText.trim() || isStreaming) return
 
@@ -162,9 +208,19 @@ export default function AssistantWindow() {
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Tab 键切换模式
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      toggleMode()
+      return
+    }
+    
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      handleSend()
+      if (mode === 'chat') {
+        handleSend()
+      }
+      // 在搜索模式下，回车不做任何事（实时搜索已经在 useEffect 中处理）
     }
   }
 
@@ -200,34 +256,47 @@ export default function AssistantWindow() {
         />
         
         <div className="flex items-center gap-2 z-10 mt-2 relative">
-          <button 
-            className="w-8 h-8 flex justify-center items-center rounded-full text-[#86868B] hover:text-white hover:bg-white/10 transition-colors duration-200"
-            onClick={() => {
-              setMessages([])
-              setActiveSession(null)
-              setStreamingContent('')
-              setStreamingReasoning('')
-              setIsStreaming(false)
-            }}
-          >
-            <Plus size={16} />
-          </button>
+          {mode === 'chat' && (
+            <button 
+              className="w-8 h-8 flex justify-center items-center rounded-full text-[#86868B] hover:text-white hover:bg-white/10 transition-colors duration-200"
+              onClick={() => {
+                setMessages([])
+                setActiveSession(null)
+                setStreamingContent('')
+                setStreamingReasoning('')
+                setIsStreaming(false)
+              }}
+            >
+              <Plus size={16} />
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-3 z-10 mt-2 relative">
-          <span className="text-[11px] font-medium tracking-wider uppercase text-[#86868B] bg-white/5 px-3.5 py-1.5 rounded-full pointer-events-none">
-            {modelLabel || 'System'}
-          </span>
-          <button 
-            className="w-8 h-8 flex justify-center items-center rounded-full text-[#86868B] hover:text-white hover:bg-white/10 transition-colors duration-200"
+          <button
+            onClick={toggleMode}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] font-medium tracking-wider uppercase transition-all duration-200 ${
+              mode === 'search' 
+                ? 'bg-white/20 text-white' 
+                : 'bg-white/5 text-[#86868B] hover:bg-white/10 hover:text-white'
+            }`}
+            title="按 Tab 切换模式"
           >
-            <PanelRight size={16} />
+            {mode === 'chat' ? <MessageSquare size={12} /> : <Search size={12} />}
+            {mode === 'chat' ? 'Chat' : 'Search'}
           </button>
+          {mode === 'chat' && (
+            <span className="text-[11px] font-medium tracking-wider uppercase text-[#86868B] bg-white/5 px-3.5 py-1.5 rounded-full pointer-events-none">
+              {modelLabel || 'System'}
+            </span>
+          )}
         </div>
       </header>
 
-      {/* Chat Area */}
+      {/* Content Area */}
       <div className="flex-1 overflow-y-auto px-6 py-2 space-y-7 scroll-smooth relative z-10">
-        {visibleMessages.map((msg, i) => (
+        {mode === 'chat' ? (
+          <>
+            {visibleMessages.map((msg, i) => (
           <div key={msg.id || i} className="flex flex-col gap-2">
             {msg.role === 'user' ? (
               <div className="self-end max-w-full bg-[#3A3A3C] rounded-[20px] rounded-tr-[6px] px-5 py-3.5 text-[14.5px] leading-[1.6] text-[#F5F5F7]">
@@ -297,6 +366,51 @@ export default function AssistantWindow() {
             </div>
           </div>
         )}
+          </>
+        ) : (
+          /* Search Results */
+          <div className="space-y-3">
+            {isSearching && (
+              <div className="flex items-center gap-2 text-[#86868B] text-sm">
+                <div className="w-4 h-4 border-2 border-[#86868B]/30 border-t-[#86868B] rounded-full animate-spin" />
+                搜索中...
+              </div>
+            )}
+            
+            {!isSearching && searchResults.length === 0 && inputText.trim() && (
+              <div className="text-center py-12 text-[#86868B] text-sm">
+                <Search size={32} className="mx-auto mb-3 opacity-30" />
+                未找到匹配的笔记
+              </div>
+            )}
+
+            {!inputText.trim() && (
+              <div className="text-center py-12 text-[#86868B] text-sm">
+                <Search size={32} className="mx-auto mb-3 opacity-30" />
+                输入关键词搜索知识库
+              </div>
+            )}
+
+            {searchResults.map((result) => (
+              <div
+                key={result.note.id}
+                className="bg-white/[0.06] hover:bg-white/[0.1] rounded-[20px] p-4 cursor-pointer transition-colors"
+              >
+                <h3 className="text-[15px] font-medium text-white mb-2">{result.note.title}</h3>
+                <div 
+                  className="text-[13px] text-[#A1A1A6] leading-relaxed mb-3"
+                  dangerouslySetInnerHTML={{ __html: result.snippet }}
+                />
+                <div className="flex items-center gap-2 text-[11px] text-[#86868B]">
+                  {result.note.tags && result.note.tags.map((tag, idx) => (
+                    <span key={idx} className="px-2 py-0.5 bg-white/5 rounded">#{tag}</span>
+                  ))}
+                  <span className="ml-auto">权重: {result.weight.toFixed(2)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         
         <div ref={messagesEndRef} className="h-6" />
       </div>
@@ -313,26 +427,28 @@ export default function AssistantWindow() {
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask Stella..."
+            placeholder={mode === 'chat' ? 'Ask Stella...' : '搜索知识库...'}
             rows={1}
             style={{ minHeight: '26px', maxHeight: '140px' }}
             className="w-full bg-transparent resize-none outline-none py-1.5 text-[14.5px] leading-[1.6] text-white placeholder-[#86868B] font-normal"
           />
-          {isStreaming ? (
-            <button
-              onClick={() => { /* stub stop */ }}
-              className="w-8 h-8 rounded-full bg-white/10 text-[#FF453A] flex items-center justify-center hover:bg-[#FF453A] hover:text-white transition-colors flex-shrink-0 mb-0.5"
-            >
-              <Square size={12} fill="currentColor" />
-            </button>
-          ) : (
-            <button
-              onClick={handleSend}
-              disabled={!inputText.trim()}
-              className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition-transform flex-shrink-0 disabled:opacity-20 disabled:scale-100 disabled:cursor-not-allowed mb-0.5"
-            >
-              <ArrowUp size={16} strokeWidth={2.5} />
-            </button>
+          {mode === 'chat' && (
+            isStreaming ? (
+              <button
+                onClick={() => { /* stub stop */ }}
+                className="w-8 h-8 rounded-full bg-white/10 text-[#FF453A] flex items-center justify-center hover:bg-[#FF453A] hover:text-white transition-colors flex-shrink-0 mb-0.5"
+              >
+                <Square size={12} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                onClick={handleSend}
+                disabled={!inputText.trim()}
+                className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition-transform flex-shrink-0 disabled:opacity-20 disabled:scale-100 disabled:cursor-not-allowed mb-0.5"
+              >
+                <ArrowUp size={16} strokeWidth={2.5} />
+              </button>
+            )
           )}
         </div>
       </div>

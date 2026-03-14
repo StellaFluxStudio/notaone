@@ -1,10 +1,10 @@
 use std::str::FromStr;
 
-use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{
     Builder as GlobalShortcutBuilder, GlobalShortcutExt, Shortcut, ShortcutState,
 };
+use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
 
 use crate::state::AppState;
 
@@ -52,12 +52,7 @@ fn ensure_assistant_window<R: Runtime>(
 
     // Apply native macOS vibrancy
     #[cfg(target_os = "macos")]
-    let _ = apply_vibrancy(
-        &window, 
-        NSVisualEffectMaterial::Popover, 
-        None, 
-        Some(32.0)
-    );
+    let _ = apply_vibrancy(&window, NSVisualEffectMaterial::Popover, None, Some(32.0));
 
     Ok(window)
 }
@@ -86,13 +81,20 @@ pub fn toggle_assistant_window_internal<R: Runtime>(app: &AppHandle<R>) -> Resul
     }
 
     let _ = window.unminimize();
-    
+
     if let Ok(Some(monitor)) = window.current_monitor() {
         let screen_size = monitor.size();
-        let window_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(400, 720));
-        let x = screen_size.width.saturating_sub(window_size.width).saturating_sub(100);
+        let window_size = window
+            .outer_size()
+            .unwrap_or(tauri::PhysicalSize::new(400, 720));
+        let x = screen_size
+            .width
+            .saturating_sub(window_size.width)
+            .saturating_sub(100);
         let y = screen_size.height.saturating_sub(window_size.height) / 2;
-        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x as i32, y as i32)));
+        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            x as i32, y as i32,
+        )));
     } else {
         let _ = window.center();
     }
