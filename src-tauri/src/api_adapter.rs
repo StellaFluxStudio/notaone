@@ -302,6 +302,8 @@ impl ApiAdapter for AnthropicAdapter {
 
         if let Some(tools) = anthropic_tools {
             request["tools"] = json!(tools);
+            // Add tool_choice to encourage structured tool calls
+            request["tool_choice"] = json!({"type": "auto"});
         }
 
         Ok(request)
@@ -322,7 +324,18 @@ impl ApiAdapter for AnthropicAdapter {
             match item["type"].as_str() {
                 Some("text") => {
                     if let Some(text) = item["text"].as_str() {
-                        text_content.push_str(text);
+                        // Filter out leaked thinking/reasoning headers
+                        let trimmed = text.trim();
+                        if trimmed.starts_with("REASONING")
+                            || trimmed.starts_with("THINKING")
+                            || trimmed.starts_with("# REASONING")
+                            || trimmed.starts_with("# THINKING")
+                        {
+                            // This is leaked thinking, move to reasoning instead
+                            thinking_content.push_str(text);
+                        } else {
+                            text_content.push_str(text);
+                        }
                     }
                 }
                 Some("thinking") => {
@@ -519,9 +532,7 @@ impl ApiAdapter for GoogleAdapter {
             .ok_or("Invalid response format")?;
 
         let content = &candidate["content"];
-        let parts = content["parts"]
-            .as_array()
-            .ok_or("Missing parts array")?;
+        let parts = content["parts"].as_array().ok_or("Missing parts array")?;
 
         let mut text_content = String::new();
         let mut tool_calls = Vec::new();

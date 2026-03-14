@@ -10,6 +10,8 @@ pub struct AppConfig {
     pub model: String,
     pub api_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub assistant_shortcut: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub wakapi_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wakapi_api_key: Option<String>,
@@ -39,6 +41,7 @@ pub struct ModelConfig {
 pub struct ChatSession {
     pub id: String,
     pub title: String,
+    pub session_scope: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -134,6 +137,20 @@ pub struct Database {
 }
 
 impl Database {
+    fn ensure_app_config_row(conn: &Connection) -> Result<()> {
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))?;
+
+        if count == 0 {
+            let now = chrono::Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO app_config (id, base_url, model, api_key, created_at, updated_at) VALUES (1, '', '', '', ?1, ?2)",
+                [&now, &now],
+            )?;
+        }
+
+        Ok(())
+    }
+
     pub fn new(db_path: PathBuf) -> Result<Self> {
         let conn = Connection::open(db_path)?;
         let db = Database {
@@ -162,6 +179,7 @@ impl Database {
             "CREATE TABLE IF NOT EXISTS chat_sessions (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
+                session_scope TEXT NOT NULL DEFAULT 'main',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )",
@@ -202,6 +220,22 @@ impl Database {
         // Migrate: add active_model_config_id to app_config
         let _ = conn.execute(
             "ALTER TABLE app_config ADD COLUMN active_model_config_id INTEGER",
+            [],
+        );
+
+        // Migrate: add assistant_shortcut to app_config
+        let _ = conn.execute(
+            "ALTER TABLE app_config ADD COLUMN assistant_shortcut TEXT DEFAULT 'CommandOrControl+Shift+Space'",
+            [],
+        );
+
+        let _ = conn.execute(
+            "ALTER TABLE chat_sessions ADD COLUMN session_scope TEXT NOT NULL DEFAULT 'main'",
+            [],
+        );
+
+        let _ = conn.execute(
+            "UPDATE chat_sessions SET session_scope = 'main' WHERE session_scope IS NULL OR session_scope = ''",
             [],
         );
 
@@ -359,19 +393,12 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))?;
+        Self::ensure_app_config_row(&conn)?;
 
-        if count > 0 {
-            conn.execute(
-                "UPDATE app_config SET base_url = ?1, model = ?2, api_key = ?3, updated_at = ?4 WHERE id = 1",
-                [base_url, model, api_key, &now],
-            )?;
-        } else {
-            conn.execute(
-                "INSERT INTO app_config (base_url, model, api_key, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                [base_url, model, api_key, &now, &now],
-            )?;
-        }
+        conn.execute(
+            "UPDATE app_config SET base_url = ?1, model = ?2, api_key = ?3, updated_at = ?4 WHERE id = 1",
+            [base_url, model, api_key, &now],
+        )?;
 
         Ok(())
     }
@@ -379,7 +406,7 @@ impl Database {
     pub fn get_config(&self) -> Result<Option<AppConfig>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, base_url, model, api_key, wakapi_url, wakapi_api_key, gitea_url, gitea_token, active_model_config_id, created_at, updated_at FROM app_config LIMIT 1",
+            "SELECT id, base_url, model, api_key, assistant_shortcut, wakapi_url, wakapi_api_key, gitea_url, gitea_token, active_model_config_id, created_at, updated_at FROM app_config LIMIT 1",
             [],
             |row| {
                 Ok(AppConfig {
@@ -387,13 +414,14 @@ impl Database {
                     base_url: row.get(1)?,
                     model: row.get(2)?,
                     api_key: row.get(3)?,
-                    wakapi_url: row.get(4)?,
-                    wakapi_api_key: row.get(5)?,
-                    gitea_url: row.get(6)?,
-                    gitea_token: row.get(7)?,
-                    active_model_config_id: row.get(8)?,
-                    created_at: row.get(9)?,
-                    updated_at: row.get(10)?,
+                    assistant_shortcut: row.get(4)?,
+                    wakapi_url: row.get(5)?,
+                    wakapi_api_key: row.get(6)?,
+                    gitea_url: row.get(7)?,
+                    gitea_token: row.get(8)?,
+                    active_model_config_id: row.get(9)?,
+                    created_at: row.get(10)?,
+                    updated_at: row.get(11)?,
                 })
             },
         )
@@ -408,11 +436,7 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
-        // Ensure config row exists
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))?;
-        if count == 0 {
-            return Err(rusqlite::Error::QueryReturnedNoRows);
-        }
+        Self::ensure_app_config_row(&conn)?;
 
         conn.execute(
             "UPDATE app_config SET wakapi_url = ?1, wakapi_api_key = ?2, updated_at = ?3 WHERE id = 1",
@@ -430,11 +454,7 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
-        // Ensure config row exists
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))?;
-        if count == 0 {
-            return Err(rusqlite::Error::QueryReturnedNoRows);
-        }
+        Self::ensure_app_config_row(&conn)?;
 
         conn.execute(
             "UPDATE app_config SET gitea_url = ?1, gitea_token = ?2, updated_at = ?3 WHERE id = 1",
@@ -442,6 +462,37 @@ impl Database {
         )?;
 
         Ok(())
+    }
+
+    pub fn update_assistant_shortcut(&self, shortcut: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        Self::ensure_app_config_row(&conn)?;
+
+        conn.execute(
+            "UPDATE app_config SET assistant_shortcut = ?1, updated_at = ?2 WHERE id = 1",
+            rusqlite::params![shortcut, &now],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn get_assistant_shortcut(&self) -> Result<String> {
+        let conn = self.conn.lock().unwrap();
+
+        let shortcut = conn
+            .query_row(
+                "SELECT assistant_shortcut FROM app_config WHERE id = 1",
+                [],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "CommandOrControl+Shift+Space".to_string());
+
+        Ok(shortcut)
     }
 
     // ── Model Configs ─────────────────────────────────────────────────────────
@@ -530,11 +581,7 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
-        // Ensure config row exists
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))?;
-        if count == 0 {
-            return Err(rusqlite::Error::QueryReturnedNoRows);
-        }
+        Self::ensure_app_config_row(&conn)?;
 
         conn.execute(
             "UPDATE app_config SET active_model_config_id = ?1, updated_at = ?2 WHERE id = 1",
@@ -579,58 +626,74 @@ impl Database {
         }
     }
 
-    pub fn create_session(&self, id: &str, title: &str) -> Result<ChatSession> {
+    pub fn create_session_with_scope(
+        &self,
+        id: &str,
+        title: &str,
+        session_scope: &str,
+    ) -> Result<ChatSession> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
         conn.execute(
-            "INSERT INTO chat_sessions (id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            [id, title, &now, &now],
+            "INSERT INTO chat_sessions (id, title, session_scope, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            [id, title, session_scope, &now, &now],
         )?;
 
         Ok(ChatSession {
             id: id.to_string(),
             title: title.to_string(),
+            session_scope: session_scope.to_string(),
             created_at: now.clone(),
             updated_at: now,
         })
     }
 
+    pub fn create_session(&self, id: &str, title: &str) -> Result<ChatSession> {
+        self.create_session_with_scope(id, title, "main")
+    }
+
     pub fn get_session(&self, id: &str) -> Result<Option<ChatSession>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?1",
+            "SELECT id, title, session_scope, created_at, updated_at FROM chat_sessions WHERE id = ?1",
             [id],
             |row| {
                 Ok(ChatSession {
                     id: row.get(0)?,
                     title: row.get(1)?,
-                    created_at: row.get(2)?,
-                    updated_at: row.get(3)?,
+                    session_scope: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
                 })
             },
         )
         .optional()
     }
 
-    pub fn list_sessions(&self) -> Result<Vec<ChatSession>> {
+    pub fn list_sessions_by_scope(&self, session_scope: &str) -> Result<Vec<ChatSession>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, title, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC",
+            "SELECT id, title, session_scope, created_at, updated_at FROM chat_sessions WHERE session_scope = ?1 ORDER BY updated_at DESC",
         )?;
 
         let sessions = stmt
-            .query_map([], |row| {
+            .query_map([session_scope], |row| {
                 Ok(ChatSession {
                     id: row.get(0)?,
                     title: row.get(1)?,
-                    created_at: row.get(2)?,
-                    updated_at: row.get(3)?,
+                    session_scope: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
 
         Ok(sessions)
+    }
+
+    pub fn list_sessions(&self) -> Result<Vec<ChatSession>> {
+        self.list_sessions_by_scope("main")
     }
 
     pub fn save_message(

@@ -89,11 +89,13 @@ pub struct DeltaContent {
 #[derive(Clone, Serialize)]
 pub struct StreamChunk {
     pub content: String,
+    pub session_id: String,
 }
 
 #[derive(Clone, Serialize)]
 pub struct StreamReasoning {
     pub content: String,
+    pub session_id: String,
 }
 
 // Conversion functions between ApiMessage and UnifiedMessage
@@ -682,6 +684,7 @@ async fn call_chat_stream_final(
     api_key: &str,
     model: &str,
     messages: &[ApiMessage],
+    session_id: &str,
 ) -> Result<(String, String), String> {
     // Get the appropriate adapter
     let adapter = get_adapter(api_type)?;
@@ -741,6 +744,7 @@ async fn call_chat_stream_final(
                     "stream-reasoning",
                     StreamReasoning {
                         content: full_reasoning.clone(),
+                        session_id: session_id.to_string(),
                     },
                 );
             }
@@ -749,6 +753,7 @@ async fn call_chat_stream_final(
                 full_response = merge_overlap(&full_response, &content_piece);
                 let _ = app.emit("stream-chunk", StreamChunk {
                     content: full_response.clone(),
+                    session_id: session_id.to_string(),
                 });
             }
         }
@@ -1201,6 +1206,14 @@ pub async fn create_session(state: State<'_, AppState>, title: String) -> Result
 }
 
 #[tauri::command]
+pub async fn create_assistant_session(state: State<'_, AppState>, title: String) -> Result<ChatSession, String> {
+    let db = state.db.lock().unwrap();
+    let id = Uuid::new_v4().to_string();
+    db.create_session_with_scope(&id, &title, "assistant")
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn get_session(state: State<'_, AppState>, id: String) -> Result<Option<ChatSession>, String> {
     let db = state.db.lock().unwrap();
     db.get_session(&id).map_err(|e| e.to_string())
@@ -1210,6 +1223,13 @@ pub async fn get_session(state: State<'_, AppState>, id: String) -> Result<Optio
 pub async fn list_sessions(state: State<'_, AppState>) -> Result<Vec<ChatSession>, String> {
     let db = state.db.lock().unwrap();
     db.list_sessions().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn list_assistant_sessions(state: State<'_, AppState>) -> Result<Vec<ChatSession>, String> {
+    let db = state.db.lock().unwrap();
+    db.list_sessions_by_scope("assistant")
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1296,14 +1316,23 @@ pub async fn send_message(
         2. To use any other tools (like todo_create, todo_list, etc.), you MUST first:\n\
            - Call skill_load with the skill name to activate its tools\n\
            - After loading, immediately call the required tool in the SAME response if possible, or in the next iteration\n\
-        3. You can call multiple tools in sequence - just keep calling tools until the task is complete\n\
-        4. When all tool operations are done, provide a final text response to the user\n\
-        5. When you learn new information about yourself or the user, update me.md or master.md using file_write/file_append\n\n\
+        3. You can provide brief context before calling tools (e.g., \"让我帮你查一下。\")\n\
+        4. When calling tools, use the structured tool_use format, NOT text descriptions or pseudo-XML tags\n\
+        5. Do NOT output pseudo-XML like <skill_list></skill_list> - use real tool calls\n\
+        6. Your thinking/reasoning should stay internal - do not output \"REASONING\" or similar headers to the user\n\
+        7. You can call multiple tools in sequence - just keep calling tools until the task is complete\n\
+        8. When all tool operations are done, provide a final text response to the user\n\
+        9. When you learn new information about yourself or the user, update me.md or master.md using file_write/file_append\n\n\
         Example workflow:\n\
+        User: \"帮我找找二八定律相关的内容\"\n\
+        You: \"我来帮你查找。\" [then call skill_list tool]\n\
+        [tool executes]\n\
+        You: \"我找到了以下内容...\"\n\n\
+        Another example:\n\
         User: \"Create a todo for me\"\n\
         Step 1: Call skill_load(\"todo-manager\")\n\
-         Step 2: Call todo_create(...)\n\
-         Step 3: Provide final response to user"
+        Step 2: Call todo_create(...)\n\
+        Step 3: Provide final response to user"
     );
 
     if let Some(ref skill_name) = active_skill {
@@ -1363,7 +1392,21 @@ pub async fn send_message(
         }
 
         let mut tool_calls = assistant.tool_calls.clone().unwrap_or_default();
+        
+        // NEW: Save intermediate assistant content ONLY if there are also tool calls
+        // This handles the "text + tool_call" mixed turn case
+        if !tool_calls.is_empty() {
+            if let Some(ref content) = assistant.content {
+                let trimmed = content.trim();
+                if !trimmed.is_empty() {
+                    save_chat_message(&state, &session_id, "assistant", trimmed)?;
+                    let _ = app.emit("message-added", json!({ "session_id": session_id }));
+                }
+            }
+        }
+        
         if tool_calls.is_empty() {
+
             let draft_response = assistant.content.clone().unwrap_or_default();
 
             if !draft_response.trim().is_empty() {
@@ -1504,7 +1547,7 @@ pub async fn send_message(
 
     api_messages.push(ApiMessage {
         role: "system".to_string(),
-        content: Some("请基于当前上下文和工具执行结果，给出最终中文回复；不要再调用任何工具。".to_string()),
+        content: Some("请基于当前上下文和工具执行结果，给出最终中文回复；不要再调用任何工具。如果你之前已经给出了部分回复，请继续完成回答，不要重复之前说过的内容。".to_string()),
         tool_call_id: None,
         tool_calls: None,
     });
@@ -1517,13 +1560,18 @@ pub async fn send_message(
         &config.api_key,
         &config.model,
         &api_messages,
+        &session_id,
     )
     .await?;
 
     if !final_reasoning.trim().is_empty() {
         save_chat_message(&state, &session_id, "reasoning", &final_reasoning)?;
     }
-    save_chat_message(&state, &session_id, "assistant", &final_response)?;
+    
+    // Only save final response if it has actual content
+    if !final_response.trim().is_empty() {
+        save_chat_message(&state, &session_id, "assistant", &final_response)?;
+    }
 
     Ok(final_response)
 }

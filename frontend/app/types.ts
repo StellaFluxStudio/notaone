@@ -3,6 +3,7 @@ export interface Message {
   session_id: string
   role: string
   content: string
+  reasoning_content?: string
   created_at: string
 }
 
@@ -34,6 +35,7 @@ export interface Config {
   base_url: string
   model: string
   api_key: string
+  assistant_shortcut?: string | null
   wakapi_url?: string | null
   wakapi_api_key?: string | null
   gitea_url?: string | null
@@ -52,6 +54,10 @@ export interface ModelConfig {
   api_key: string
   created_at: string
   updated_at: string
+}
+
+export interface AssistantSettings {
+  shortcut: string
 }
 
 export interface WorkspaceConfig {

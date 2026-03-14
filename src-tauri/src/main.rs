@@ -21,9 +21,10 @@ use workspace::{
 };
 use skills::{ensure_default_skills, list_skills, save_skill, delete_skill};
 use commands::{
+    assistant::{get_assistant_settings, hide_assistant_window, setup_assistant, toggle_assistant_window, update_assistant_shortcut},
     config::{save_config, get_config},
     todos::{create_todo, list_todos, update_todo_status, update_todo, delete_todo},
-    chat::{create_session, get_session, list_sessions, get_messages, send_message},
+    chat::{create_assistant_session, create_session, get_session, list_assistant_sessions, list_sessions, get_messages, send_message},
     files::{read_workspace_file, write_workspace_file, append_workspace_file, delete_workspace_file, list_workspace_files},
     scheduler::{
         list_scheduled_tasks, create_scheduled_task, update_scheduled_task, delete_scheduled_task,
@@ -77,9 +78,16 @@ fn main() {
                 workspace_dir: Mutex::new(workspace_dir.clone()),
             });
 
+            let state = app.state::<AppState>();
+            setup_assistant(&app.handle(), &state)?;
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_assistant_settings,
+            update_assistant_shortcut,
+            toggle_assistant_window,
+            hide_assistant_window,
             // Workspace
             get_workspace_config,
             set_workspace_directory,
@@ -91,8 +99,10 @@ fn main() {
             save_skill,
             delete_skill,
             // Chat sessions
+            create_assistant_session,
             create_session,
             get_session,
+            list_assistant_sessions,
             list_sessions,
             get_messages,
             send_message,

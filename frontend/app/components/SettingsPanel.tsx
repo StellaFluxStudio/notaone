@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { CheckCircle2, FolderOpen, Globe, Key, Activity, GitBranch } from 'lucide-react'
+import { CheckCircle2, FolderOpen, Globe, Key, Activity, GitBranch, Keyboard, Sparkles } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
-import { Config, WorkspaceConfig } from '../types'
+import { AssistantSettings, Config, WorkspaceConfig } from '../types'
 import { SettingField } from './ui/SettingField'
 import { ModelConfigManager } from './ModelConfigManager'
 
@@ -10,6 +10,7 @@ export function SettingsPanel() {
   const [workspaceDir, setWorkspaceDir] = useState('')
   const [resolvedDataDir, setResolvedDataDir] = useState('')
   const [resolvedSkillsDir, setResolvedSkillsDir] = useState('')
+  const [assistantShortcut, setAssistantShortcut] = useState('CommandOrControl+Shift+Space')
   const [wakapiUrl, setWakapiUrl] = useState('')
   const [wakapiApiKey, setWakapiApiKey] = useState('')
   const [giteaUrl, setGiteaUrl] = useState('')
@@ -21,9 +22,10 @@ export function SettingsPanel() {
 
   const loadConfig = useCallback(async () => {
     try {
-      const [config, workspace] = await Promise.all([
+      const [config, workspace, assistant] = await Promise.all([
         invoke<Config | null>('get_config'),
         invoke<WorkspaceConfig>('get_workspace_config'),
+        invoke<AssistantSettings>('get_assistant_settings'),
       ])
       if (config) {
         setWakapiUrl(config.wakapi_url || '')
@@ -31,6 +33,7 @@ export function SettingsPanel() {
         setGiteaUrl(config.gitea_url || '')
         setGiteaToken(config.gitea_token || '')
       }
+      setAssistantShortcut(assistant.shortcut || 'CommandOrControl+Shift+Space')
       setWorkspaceDir(workspace.workspace_dir || workspace.default_workspace_dir)
       setResolvedDataDir(workspace.data_dir)
       setResolvedSkillsDir(workspace.skills_dir)
@@ -74,6 +77,22 @@ export function SettingsPanel() {
       setMessage('Wakapi 配置保存成功！')
     } catch (error) {
       setMessage(`Wakapi 配置保存失败: ${error}`)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSaveAssistantShortcut = async () => {
+    setLoading(true)
+    setMessage('')
+    try {
+      const result = await invoke<AssistantSettings>('update_assistant_shortcut', {
+        shortcut: assistantShortcut,
+      })
+      setAssistantShortcut(result.shortcut)
+      setMessage('全局助手快捷键已更新！')
+    } catch (error) {
+      setMessage(`快捷键保存失败: ${error}`)
     } finally {
       setLoading(false)
     }
@@ -183,6 +202,59 @@ export function SettingsPanel() {
         >
           {loading ? '保存中...' : '保存工作目录'}
         </button>
+      </div>
+
+      <div className="apple-card p-8 space-y-6">
+        <div>
+          <h2 className="text-xl font-medium flex items-center gap-2 mb-2">
+            <Sparkles size={20} /> 全局助手
+          </h2>
+          <p className="text-sm text-[#86868B]">
+            用全局快捷键呼出灰黑半透明助手弹窗，直接开始问答
+          </p>
+        </div>
+
+        <SettingField
+          icon={<Keyboard size={18} />}
+          label="呼出快捷键"
+          value={assistantShortcut}
+          onChange={setAssistantShortcut}
+          placeholder="CommandOrControl+Shift+Space"
+        />
+
+        <div className="rounded-xl border border-[#E8E8ED] bg-[#F9F9FB] px-4 py-3 text-xs text-[#86868B] space-y-1">
+          <p>格式示例: `CommandOrControl+Shift+Space`、`Alt+Space`</p>
+          <p>保存后立即生效，按下快捷键可显示或隐藏助手弹窗</p>
+        </div>
+
+        {message && (message.includes('快捷键') || message.includes('全局助手')) && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className={`flex items-center gap-2 p-4 rounded-xl ${
+              message.includes('已更新') || message.includes('成功') ? 'bg-black text-white' : 'bg-red-50 text-red-800 border border-red-200'
+            }`}
+          >
+            {(message.includes('已更新') || message.includes('成功')) && <CheckCircle2 size={16} />}
+            <span className="text-sm font-medium">{message}</span>
+          </motion.div>
+        )}
+
+        <div className="flex gap-3">
+          <button
+            onClick={() => invoke('toggle_assistant_window')}
+            className="flex-1 border border-[#E8E8ED] bg-white hover:bg-[#F5F5F7] text-black font-medium py-4 rounded-xl transition-all"
+          >
+            预览弹窗
+          </button>
+          <button
+            onClick={handleSaveAssistantShortcut}
+            disabled={loading}
+            className="flex-1 bg-black hover:bg-[#1D1D1F] disabled:bg-[#86868B] text-white font-medium py-4 rounded-xl transition-all disabled:cursor-not-allowed"
+          >
+            {loading ? '保存中...' : '保存快捷键'}
+          </button>
+        </div>
       </div>
 
       {/* Wakapi 集成 */}

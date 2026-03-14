@@ -1,4 +1,5 @@
 pub mod config;
+pub mod assistant;
 pub mod todos;
 pub mod chat;
 pub mod files;

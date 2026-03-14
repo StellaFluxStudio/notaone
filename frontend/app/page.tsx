@@ -98,18 +98,22 @@ export default function AppLayout() {
     let unlistenReasoning: null | (() => void) = null
     let unlistenMessageAdded: null | (() => void) = null
 
-    listen<{ content: string }>('stream-chunk', event => {
-      setStreamingContent(event.payload.content ?? '')
-      setIsStreaming(true)
-      resetInactivityTimer()
+    listen<{ content: string; session_id: string }>('stream-chunk', event => {
+      if (event.payload.session_id === currentSessionIdRef.current) {
+        setStreamingContent(event.payload.content ?? '')
+        setIsStreaming(true)
+        resetInactivityTimer()
+      }
     }).then(fn => {
       unlistenChunk = fn
     })
 
-    listen<{ content: string }>('stream-reasoning', event => {
-      setStreamingReasoning(event.payload.content ?? '')
-      setIsStreaming(true)
-      resetInactivityTimer()
+    listen<{ content: string; session_id: string }>('stream-reasoning', event => {
+      if (event.payload.session_id === currentSessionIdRef.current) {
+        setStreamingReasoning(event.payload.content ?? '')
+        setIsStreaming(true)
+        resetInactivityTimer()
+      }
     }).then(fn => {
       unlistenReasoning = fn
     })

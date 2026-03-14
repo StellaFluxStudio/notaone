@@ -17,7 +17,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="zh-CN" className={`${inter.variable} ${playfair.variable} antialiased`}>
-      <body className="bg-gradient-to-br from-neutral-50 to-neutral-100 text-neutral-800 h-screen w-screen overflow-hidden">
+      <body className="bg-transparent text-neutral-800 h-screen w-screen overflow-hidden">
         {children}
       </body>
     </html>

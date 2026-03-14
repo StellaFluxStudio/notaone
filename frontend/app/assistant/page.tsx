@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Sparkles, ArrowUp, Plus, PanelRight, Square } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -19,68 +20,94 @@ export default function AssistantWindow() {
   const [modelLabel, setModelLabel] = useState('System')
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const activeSessionIdRef = useRef<string | null>(null)
+  const visibleMessages = messages.filter(
+    msg => msg.role !== 'tool_call' && msg.role !== 'tool_result' && msg.role !== 'meta_skill'
+  )
+
+  // Sync activeSession.id to ref
+  useEffect(() => {
+    activeSessionIdRef.current = activeSession?.id || null
+  }, [activeSession?.id])
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, streamingContent, streamingReasoning])
 
+  // Initial load
+  useEffect(() => {
+    invoke<Session[]>('list_assistant_sessions').then(sessions => {
+      if (sessions && sessions.length > 0) {
+        setActiveSession(sessions[0])
+      }
+    }).catch(console.error)
+  }, [])
+
   useEffect(() => {
     fetchActiveModel()
     
-    const unlistenFocus = listen('assistant-focus-input', () => {
+    if (activeSession?.id) {
+      fetchMessages(activeSession.id)
+    } else {
+      setMessages([])
+    }
+  }, [activeSession?.id])
+
+  // Register event listeners only once
+  useEffect(() => {
+    let unlistenFocus: null | (() => void) = null
+    let unlistenToken: null | (() => void) = null
+    let unlistenReasoningToken: null | (() => void) = null
+    let unlistenMessageAdded: null | (() => void) = null
+
+    listen('assistant-focus-input', () => {
       setTimeout(() => {
         inputRef.current?.focus()
       }, 50)
+    }).then(fn => {
+      unlistenFocus = fn
     })
 
-    const unlistenToken = listen<string>('chat-stream-token', (event) => {
-      setStreamingContent((prev) => prev + event.payload)
+    listen<{content: string; session_id: string}>('stream-chunk', (event) => {
+      if (activeSessionIdRef.current === event.payload.session_id) {
+        setStreamingContent(event.payload.content)
+      }
+    }).then(fn => {
+      unlistenToken = fn
     })
 
-    const unlistenReasoningToken = listen<string>('chat-stream-reasoning-token', (event) => {
-      setStreamingReasoning((prev) => prev + event.payload)
+    listen<{content: string; session_id: string}>('stream-reasoning', (event) => {
+      if (activeSessionIdRef.current === event.payload.session_id) {
+        setStreamingReasoning(event.payload.content)
+      }
+    }).then(fn => {
+      unlistenReasoningToken = fn
     })
 
-    const unlistenError = listen<string>('chat-stream-error', (event) => {
-      setIsStreaming(false)
-      setStreamingContent('')
-      setStreamingReasoning('')
-      console.error('Chat stream error:', event.payload)
-    })
-
-    const unlistenDone = listen('chat-stream-done', () => {
-      setIsStreaming(false)
-      setMessages((prev) => {
-        let content = ''
-        let reasoning = ''
-        setStreamingContent((c) => { content = c; return c })
-        setStreamingReasoning((r) => { reasoning = r; return r })
-        
-        if (!content && !reasoning) return prev
-
-        const newMessage: Message = {
-          id: uuidv4(),
-          session_id: activeSession?.id || '',
-          role: 'assistant',
-          content,
-          reasoning_content: reasoning ? reasoning : undefined,
-          created_at: new Date().toISOString()
-        }
-        
-        setStreamingContent('')
-        setStreamingReasoning('')
-        return [...prev, newMessage]
-      })
+    listen<{session_id: string}>('message-added', (event) => {
+      if (activeSessionIdRef.current === event.payload.session_id) {
+        fetchMessages(event.payload.session_id)
+      }
+    }).then(fn => {
+      unlistenMessageAdded = fn
     })
 
     return () => {
-      unlistenFocus.then(f => f())
-      unlistenToken.then(f => f())
-      unlistenReasoningToken.then(f => f())
-      unlistenError.then(f => f())
-      unlistenDone.then(f => f())
+      if (unlistenFocus) unlistenFocus()
+      if (unlistenToken) unlistenToken()
+      if (unlistenReasoningToken) unlistenReasoningToken()
+      if (unlistenMessageAdded) unlistenMessageAdded()
     }
-  }, [activeSession])
+  }, [])
+
+  const fetchMessages = async (sessionId: string) => {
+    try {
+      const msgs: Message[] = await invoke('get_messages', { sessionId })
+      setMessages(msgs)
+    } catch (e) {
+      console.error('Failed to fetch messages', e)
+    }
+  }
 
   const fetchActiveModel = async () => {
     try {
@@ -99,9 +126,9 @@ export default function AssistantWindow() {
     let targetSessionId = activeSession?.id
     if (!targetSessionId) {
       try {
-        const id: string = await invoke('create_chat_session', { title: 'Assistant Chat' })
-        targetSessionId = id
-        setActiveSession({ id, title: 'Assistant Chat', created_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+        const session: Session = await invoke('create_assistant_session', { title: 'Assistant Chat' })
+        targetSessionId = session.id
+        setActiveSession(session)
       } catch (e) {
         console.error('Failed to create session:', e)
         return
@@ -123,10 +150,14 @@ export default function AssistantWindow() {
     setStreamingReasoning('')
 
     try {
-      await invoke('send_chat_message', { sessionId: targetSessionId, content: newMessage.content })
+      await invoke('send_message', { sessionId: targetSessionId, content: newMessage.content })
     } catch (error) {
       console.error('Failed to send message:', error)
+    } finally {
+      await fetchMessages(targetSessionId)
       setIsStreaming(false)
+      setStreamingContent('')
+      setStreamingReasoning('')
     }
   }
 
@@ -137,67 +168,95 @@ export default function AssistantWindow() {
     }
   }
 
+  const handleHeaderMouseDown = async (e: React.MouseEvent<HTMLElement>) => {
+    if (e.button !== 0) return
+
+    const target = e.target as HTMLElement
+    if (target.closest('button, textarea, input, select, a, [role="button"]')) {
+      return
+    }
+
+    try {
+      await getCurrentWindow().startDragging()
+    } catch (err) {
+      console.error('Failed to drag assistant window:', err)
+    }
+  }
+
   return (
-    <div className="flex flex-col h-screen w-full bg-black/60 overflow-hidden text-[#F5F5F7] font-sans antialiased selection:bg-white/30 rounded-[32px] border border-white/10 shadow-[0_0_0_1px_rgba(255,255,255,0.05)]" style={{ WebkitAppRegion: 'drag' } as any}>
+    <div 
+      className="flex flex-col h-screen w-full bg-black/60 overflow-hidden text-[#F5F5F7] font-sans antialiased selection:bg-white/30 rounded-[32px] border border-white/10 shadow-[0_0_0_1px_rgba(255,255,255,0.05)]"
+    >
       {/* Header */}
-      <header className="h-14 px-5 flex justify-between items-center z-20 flex-shrink-0 bg-black/20 backdrop-blur-xl border-b border-white/10 shadow-[0_1px_2px_rgba(0,0,0,0.2)] rounded-t-[32px]">
-        <div className="flex items-center gap-2">
+      <header 
+        data-tauri-drag-region
+        className="h-16 px-6 flex items-center justify-between z-20 flex-shrink-0 relative group select-none cursor-grab active:cursor-grabbing"
+        onMouseDown={handleHeaderMouseDown}
+      >
+        <div 
+          data-tauri-drag-region
+          className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/10 to-transparent rounded-t-[32px]"
+          onMouseDown={handleHeaderMouseDown}
+        />
+        
+        <div className="flex items-center gap-2 z-10 mt-2 relative">
           <button 
-            className="w-7 h-7 flex justify-center items-center rounded-full bg-white/10 text-[#A1A1A6] hover:text-white hover:bg-white/20 border border-white/5 shadow-sm transition-all duration-200 no-drag"
-            style={{ WebkitAppRegion: 'no-drag' } as any}
-            onClick={() => setMessages([])}
+            className="w-8 h-8 flex justify-center items-center rounded-full text-[#86868B] hover:text-white hover:bg-white/10 transition-colors duration-200"
+            onClick={() => {
+              setMessages([])
+              setActiveSession(null)
+              setStreamingContent('')
+              setStreamingReasoning('')
+              setIsStreaming(false)
+            }}
           >
-            <Plus size={15} />
+            <Plus size={16} />
           </button>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] font-semibold tracking-widest uppercase text-[#A1A1A6] bg-black/40 px-3 py-1.5 rounded-full border border-white/10 shadow-sm">
+        <div className="flex items-center gap-3 z-10 mt-2 relative">
+          <span className="text-[11px] font-medium tracking-wider uppercase text-[#86868B] bg-white/5 px-3.5 py-1.5 rounded-full pointer-events-none">
             {modelLabel || 'System'}
           </span>
           <button 
-            className="w-7 h-7 flex justify-center items-center rounded-full bg-white/10 text-[#A1A1A6] hover:text-white hover:bg-white/20 border border-white/5 shadow-sm transition-all duration-200 no-drag"
-            style={{ WebkitAppRegion: 'no-drag' } as any}
+            className="w-8 h-8 flex justify-center items-center rounded-full text-[#86868B] hover:text-white hover:bg-white/10 transition-colors duration-200"
           >
-            <PanelRight size={15} />
+            <PanelRight size={16} />
           </button>
         </div>
       </header>
 
       {/* Chat Area */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6 scroll-smooth no-drag" style={{ WebkitAppRegion: 'no-drag' } as any}>
-        {messages.map((msg, i) => (
+      <div className="flex-1 overflow-y-auto px-6 py-2 space-y-7 scroll-smooth relative z-10">
+        {visibleMessages.map((msg, i) => (
           <div key={msg.id || i} className="flex flex-col gap-2">
             {msg.role === 'user' ? (
-              <div className="self-end max-w-[85%] bg-[#2C2C2E] border border-white/10 rounded-2xl rounded-tr-sm px-4 py-3 text-[14px] leading-relaxed text-white font-medium shadow-sm">
+              <div className="self-end max-w-full bg-[#3A3A3C] rounded-[20px] rounded-tr-[6px] px-5 py-3.5 text-[14.5px] leading-[1.6] text-[#F5F5F7]">
                 {msg.content}
               </div>
             ) : msg.role === 'assistant' ? (
-              <div className="flex flex-col gap-2 max-w-[95%]">
+              <div className="flex flex-col gap-3 w-full">
                 {msg.reasoning_content && (
-                  <div className="border border-dashed border-white/20 bg-white/5 rounded-2xl p-3">
-                    <div className="text-[10px] uppercase tracking-wider text-[#A1A1A6] mb-1">Reasoning</div>
-                    <div className="text-[12px] leading-relaxed text-[#86868B] whitespace-pre-wrap">{msg.reasoning_content}</div>
+                  <div className="bg-white/[0.04] rounded-[20px] p-5">
+                    <div className="text-[11px] font-medium uppercase tracking-widest text-[#86868B] mb-3 flex items-center gap-2">
+                      <Sparkles size={12} className="opacity-50" />
+                      Reasoning
+                    </div>
+                    <div className="text-[13.5px] leading-relaxed text-[#A1A1A6] whitespace-pre-wrap">{msg.reasoning_content}</div>
                   </div>
                 )}
-                <div className="flex gap-3">
-                  <div className="w-6 h-6 rounded-full bg-white flex-shrink-0 flex items-center justify-center text-black mt-1 shadow-md">
-                    <Sparkles size={10} />
-                  </div>
-                  <div className="text-[14px] leading-relaxed text-[#F5F5F7] min-w-0">
-                    <div className="prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-pre:bg-black/50 prose-pre:border prose-pre:border-white/10 prose-code:text-white/90">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
-                    </div>
+                <div className="text-[14.5px] leading-[1.65] text-[#F5F5F7] min-w-0 pt-1.5 flex-1">
+                  <div className="prose prose-sm prose-invert max-w-none prose-p:mb-4 last:prose-p:mb-0 prose-headings:my-3 prose-ul:my-2 prose-ol:my-2 prose-pre:bg-[#1C1C1E] prose-pre:border-none prose-code:text-[#E5E5EA]">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                   </div>
                 </div>
               </div>
             ) : msg.role === 'reasoning' ? (
-              <div className="max-w-[90%] border border-dashed border-white/20 bg-white/5 rounded-2xl p-3">
-                <div className="text-[10px] uppercase tracking-wider text-[#A1A1A6] mb-1">Reasoning</div>
-                <div className="text-[12px] leading-relaxed text-[#86868B] whitespace-pre-wrap">{msg.content}</div>
-              </div>
-            ) : msg.role === 'tool_call' || msg.role === 'meta_skill' ? (
-              <div className="max-w-[90%] text-[11px] text-[#A1A1A6] bg-white/5 rounded-xl px-3 py-2 border border-white/10 font-mono">
-                {msg.content}
+              <div className="bg-white/[0.04] rounded-[20px] p-5 w-full">
+                <div className="text-[11px] font-medium uppercase tracking-widest text-[#86868B] mb-2 flex items-center gap-2">
+                  <Sparkles size={12} className="opacity-50" />
+                  Reasoning
+                </div>
+                <div className="text-[13.5px] leading-relaxed text-[#A1A1A6] whitespace-pre-wrap">{msg.content}</div>
               </div>
             ) : null}
           </div>
@@ -205,50 +264,49 @@ export default function AssistantWindow() {
 
         {/* Streaming States */}
         {isStreaming && !streamingContent && !streamingReasoning && (
-          <div className="flex gap-3 max-w-[90%]">
-            <div className="w-6 h-6 rounded-full bg-white flex-shrink-0 flex items-center justify-center text-black mt-1 shadow-md">
-              <Sparkles size={10} />
+          <div className="flex gap-4 items-center mt-2">
+            <div className="w-8 h-8 rounded-full bg-white/10 flex-shrink-0 flex items-center justify-center text-white">
+              <Sparkles size={14} />
             </div>
-            <div className="flex space-x-1 items-center h-6">
-              <div className="w-1.5 h-1.5 bg-[#A1A1A6] rounded-full animate-bounce" />
-              <div className="w-1.5 h-1.5 bg-[#A1A1A6] rounded-full animate-bounce" style={{ animationDelay: '0.1s' }} />
-              <div className="w-1.5 h-1.5 bg-[#A1A1A6] rounded-full animate-bounce" style={{ animationDelay: '0.2s' }} />
+            <div className="flex space-x-1.5 items-center">
+              <div className="w-1.5 h-1.5 bg-[#86868B] rounded-full animate-bounce" />
+              <div className="w-1.5 h-1.5 bg-[#86868B] rounded-full animate-bounce" style={{ animationDelay: '0.1s' }} />
+              <div className="w-1.5 h-1.5 bg-[#86868B] rounded-full animate-bounce" style={{ animationDelay: '0.2s' }} />
             </div>
           </div>
         )}
         
         {streamingReasoning && (
-          <div className="max-w-[90%] border border-dashed border-white/20 bg-white/5 rounded-2xl p-3">
-            <div className="text-[10px] uppercase tracking-wider text-[#A1A1A6] mb-1">Reasoning</div>
-            <div className="text-[12px] leading-relaxed text-[#86868B] whitespace-pre-wrap">
+          <div className="bg-white/[0.04] rounded-[20px] p-5 w-full">
+            <div className="text-[11px] font-medium uppercase tracking-widest text-[#86868B] mb-3 flex items-center gap-2">
+              <Sparkles size={12} className="opacity-50" />
+              Reasoning
+            </div>
+            <div className="text-[13.5px] leading-relaxed text-[#A1A1A6] whitespace-pre-wrap">
               {streamingReasoning}
-              <span className="inline-block w-1 h-3 bg-[#A1A1A6] ml-1 animate-pulse" />
+              <span className="inline-block w-1.5 h-3.5 bg-[#86868B] ml-1.5 -mb-0.5 animate-pulse" />
             </div>
           </div>
         )}
         
         {streamingContent && (
-          <div className="flex gap-3 max-w-[95%]">
-            <div className="w-6 h-6 rounded-full bg-white flex-shrink-0 flex items-center justify-center text-black mt-1 shadow-md">
-              <Sparkles size={10} />
-            </div>
-            <div className="text-[14px] leading-relaxed text-[#F5F5F7] min-w-0">
-              <div className="prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-pre:bg-black/50 prose-pre:border prose-pre:border-white/10 prose-code:text-white/90">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingContent}</ReactMarkdown>
-                <span className="inline-block w-1 h-3 bg-white ml-1 animate-pulse" />
-              </div>
+          <div className="text-[14.5px] leading-[1.65] text-[#F5F5F7] min-w-0 pt-1.5 flex-1 w-full">
+            <div className="prose prose-sm prose-invert max-w-none prose-p:mb-4 last:prose-p:mb-0 prose-headings:my-3 prose-ul:my-2 prose-ol:my-2 prose-pre:bg-[#1C1C1E] prose-pre:border-none prose-code:text-[#E5E5EA]">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamingContent}</ReactMarkdown>
+              <span className="inline-block w-1.5 h-3.5 bg-white ml-1.5 -mb-0.5 animate-pulse" />
             </div>
           </div>
         )}
         
-        <div ref={messagesEndRef} className="h-2" />
+        <div ref={messagesEndRef} className="h-6" />
       </div>
 
       {/* Input Area */}
-      <div className="p-5 pt-2 pb-6 flex-shrink-0 drag-region bg-transparent rounded-b-[32px]">
+      <div 
+        className="p-6 pt-0 pb-6 flex-shrink-0 drag-region bg-transparent rounded-b-[32px] relative z-20"
+      >
         <div 
-          className="w-full bg-[#1C1C1E]/70 backdrop-blur-3xl border border-white/10 rounded-[28px] px-4 py-2.5 shadow-[0_8px_32px_rgba(0,0,0,0.5)] flex items-end gap-2 focus-within:bg-[#2C2C2E]/90 focus-within:border-white/20 focus-within:shadow-[0_12px_48px_rgba(0,0,0,0.7)] transition-all duration-300 no-drag"
-          style={{ WebkitAppRegion: 'no-drag' } as any}
+          className="w-full bg-white/[0.06] backdrop-blur-3xl rounded-[28px] px-4 py-2 flex items-end gap-3 focus-within:bg-white/[0.1] transition-colors duration-300 relative cursor-default"
         >
           <textarea
             ref={inputRef}
@@ -257,8 +315,8 @@ export default function AssistantWindow() {
             onKeyDown={handleKeyDown}
             placeholder="Ask Stella..."
             rows={1}
-            style={{ minHeight: '24px', maxHeight: '120px' }}
-            className="w-full bg-transparent resize-none outline-none py-1 text-[13px] leading-relaxed text-white placeholder-[#A1A1A6] font-medium"
+            style={{ minHeight: '26px', maxHeight: '140px' }}
+            className="w-full bg-transparent resize-none outline-none py-1.5 text-[14.5px] leading-[1.6] text-white placeholder-[#86868B] font-normal"
           />
           {isStreaming ? (
             <button
@@ -271,7 +329,7 @@ export default function AssistantWindow() {
             <button
               onClick={handleSend}
               disabled={!inputText.trim()}
-              className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition-transform flex-shrink-0 disabled:opacity-30 disabled:cursor-not-allowed mb-0.5"
+              className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 transition-transform flex-shrink-0 disabled:opacity-20 disabled:scale-100 disabled:cursor-not-allowed mb-0.5"
             >
               <ArrowUp size={16} strokeWidth={2.5} />
             </button>
