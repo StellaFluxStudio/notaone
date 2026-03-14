@@ -38,6 +38,17 @@ export interface Config {
   wakapi_api_key?: string | null
   gitea_url?: string | null
   gitea_token?: string | null
+  active_model_config_id?: number | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ModelConfig {
+  id: number
+  name: string
+  base_url: string
+  model: string
+  api_key: string
   created_at: string
   updated_at: string
 }

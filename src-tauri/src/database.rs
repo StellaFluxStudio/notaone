@@ -17,6 +17,19 @@ pub struct AppConfig {
     pub gitea_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gitea_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_model_config_id: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ModelConfig {
+    pub id: i64,
+    pub name: String,
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -169,6 +182,26 @@ impl Database {
 
         // Add seq column if it doesn't exist (migration)
         let _ = conn.execute("ALTER TABLE chat_messages ADD COLUMN seq INTEGER", []);
+
+        // Create model_configs table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS model_configs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                base_url TEXT NOT NULL,
+                model TEXT NOT NULL,
+                api_key TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )",
+            [],
+        )?;
+
+        // Migrate: add active_model_config_id to app_config
+        let _ = conn.execute(
+            "ALTER TABLE app_config ADD COLUMN active_model_config_id INTEGER",
+            [],
+        );
 
         conn.execute(
             "CREATE TABLE IF NOT EXISTS todos (
@@ -338,7 +371,7 @@ impl Database {
     pub fn get_config(&self) -> Result<Option<AppConfig>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, base_url, model, api_key, wakapi_url, wakapi_api_key, gitea_url, gitea_token, created_at, updated_at FROM app_config LIMIT 1",
+            "SELECT id, base_url, model, api_key, wakapi_url, wakapi_api_key, gitea_url, gitea_token, active_model_config_id, created_at, updated_at FROM app_config LIMIT 1",
             [],
             |row| {
                 Ok(AppConfig {
@@ -350,8 +383,9 @@ impl Database {
                     wakapi_api_key: row.get(5)?,
                     gitea_url: row.get(6)?,
                     gitea_token: row.get(7)?,
-                    created_at: row.get(8)?,
-                    updated_at: row.get(9)?,
+                    active_model_config_id: row.get(8)?,
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
                 })
             },
         )
@@ -400,6 +434,135 @@ impl Database {
         )?;
 
         Ok(())
+    }
+
+    // ── Model Configs ─────────────────────────────────────────────────────────
+
+    pub fn create_model_config(
+        &self,
+        name: &str,
+        base_url: &str,
+        model: &str,
+        api_key: &str,
+    ) -> Result<ModelConfig> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO model_configs (name, base_url, model, api_key, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![name, base_url, model, api_key, &now, &now],
+        )?;
+
+        let id = conn.last_insert_rowid();
+
+        Ok(ModelConfig {
+            id,
+            name: name.to_string(),
+            base_url: base_url.to_string(),
+            model: model.to_string(),
+            api_key: api_key.to_string(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn list_model_configs(&self) -> Result<Vec<ModelConfig>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, base_url, model, api_key, created_at, updated_at FROM model_configs ORDER BY created_at DESC"
+        )?;
+
+        let configs = stmt
+            .query_map([], |row| {
+                Ok(ModelConfig {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    base_url: row.get(2)?,
+                    model: row.get(3)?,
+                    api_key: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(configs)
+    }
+
+    pub fn update_model_config(
+        &self,
+        id: i64,
+        name: &str,
+        base_url: &str,
+        model: &str,
+        api_key: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "UPDATE model_configs SET name = ?1, base_url = ?2, model = ?3, api_key = ?4, updated_at = ?5 WHERE id = ?6",
+            rusqlite::params![name, base_url, model, api_key, &now, id],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn delete_model_config(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM model_configs WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn set_active_model_config(&self, config_id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        // Ensure config row exists
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM app_config", [], |row| row.get(0))?;
+        if count == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+
+        conn.execute(
+            "UPDATE app_config SET active_model_config_id = ?1, updated_at = ?2 WHERE id = 1",
+            rusqlite::params![config_id, &now],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn get_active_model_config(&self) -> Result<Option<ModelConfig>> {
+        let conn = self.conn.lock().unwrap();
+
+        // Get active config ID from app_config
+        let active_id: Option<i64> = conn
+            .query_row(
+                "SELECT active_model_config_id FROM app_config LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if let Some(id) = active_id {
+            conn.query_row(
+                "SELECT id, name, base_url, model, api_key, created_at, updated_at FROM model_configs WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(ModelConfig {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        base_url: row.get(2)?,
+                        model: row.get(3)?,
+                        api_key: row.get(4)?,
+                        created_at: row.get(5)?,
+                        updated_at: row.get(6)?,
+                    })
+                },
+            ).optional()
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn create_session(&self, id: &str, title: &str) -> Result<ChatSession> {
