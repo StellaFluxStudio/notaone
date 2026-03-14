@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { FolderOpen, FileText, Tag, Clock, TrendingUp, ChevronRight, ChevronDown, X } from 'lucide-react'
+import { FolderOpen, FileText, Tag, Clock, TrendingUp, ChevronRight, ChevronDown, X, Search, Trash2 } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Note, Folder } from '../types'
+import { Note, Folder, NoteSearchResult } from '../types'
 
 type NoteDetail = {
   note: Note
@@ -19,6 +19,9 @@ export function NotesPanel() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
   const [selectedNote, setSelectedNote] = useState<NoteDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([])
+  const [isSearching, setIsSearching] = useState(false)
 
   const loadFolders = useCallback(async () => {
     try {
@@ -105,6 +108,46 @@ export function NotesPanel() {
     }
   }
 
+  const handleSearch = async (query: string) => {
+    setSearchQuery(query)
+    if (!query.trim()) {
+      setSearchResults([])
+      setIsSearching(false)
+      return
+    }
+
+    setIsSearching(true)
+    try {
+      const results = await invoke<NoteSearchResult[]>('search_notes', { query, limit: 20 })
+      setSearchResults(results)
+    } catch (error) {
+      console.error('搜索失败:', error)
+      setSearchResults([])
+    }
+  }
+
+  const clearSearch = () => {
+    setSearchQuery('')
+    setSearchResults([])
+    setIsSearching(false)
+  }
+
+  const deleteNote = async (noteId: string) => {
+    if (!confirm('确定要删除这条笔记吗？此操作无法撤销。')) {
+      return
+    }
+
+    try {
+      await invoke('delete_note', { id: noteId })
+      setSelectedNoteId(null)
+      setSelectedNote(null)
+      // note-changed event will trigger reload
+    } catch (error) {
+      console.error('删除笔记失败:', error)
+      alert('删除笔记失败: ' + error)
+    }
+  }
+
   const calculateWeight = (note: Note): number => {
     if (!note.last_accessed_at) return 0.3
     const lastAccess = new Date(note.last_accessed_at).getTime()
@@ -180,11 +223,94 @@ export function NotesPanel() {
       <div className="flex-1 overflow-y-auto min-w-0 pr-4 pb-20 pt-2">
         <div className="mb-8 pl-1">
           <h1 className="text-4xl font-serif font-medium tracking-tight mb-3">知识库</h1>
-          <p className="text-[13px] text-[#86868B] font-medium">共 {notes.length} 条笔记</p>
+          <p className="text-[13px] text-[#86868B] font-medium">
+            {isSearching ? `找到 ${searchResults.length} 条结果` : `共 ${notes.length} 条笔记`}
+          </p>
         </div>
 
-        <div className="flex flex-col gap-3">
-          {notes.map(note => {
+        {/* 搜索框 */}
+        <div className="mb-6">
+          <div className="relative">
+            <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#86868B]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => handleSearch(e.target.value)}
+              placeholder="搜索笔记内容..."
+              className="w-full pl-12 pr-12 py-3 rounded-xl border border-[#E8E8ED]/80 bg-white text-[#1D1D1F] placeholder:text-[#86868B] focus:outline-none focus:border-black/20 focus:shadow-sm transition-all"
+            />
+            {searchQuery && (
+              <button
+                onClick={clearSearch}
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-[#86868B] hover:text-black transition-colors"
+              >
+                <X size={18} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 搜索结果 */}
+        {isSearching && searchResults.length > 0 && (
+          <div className="flex flex-col gap-3">
+            {searchResults.map(result => {
+              const isActive = selectedNoteId === result.note.id
+              return (
+                <div
+                  key={result.note.id}
+                  onClick={() => openNote(result.note.id)}
+                  className={`group flex items-start p-4 rounded-[1rem] cursor-pointer transition-all duration-200 border ${
+                    isActive 
+                      ? 'bg-black text-white border-black shadow-md' 
+                      : 'bg-white border-[#E8E8ED]/80 hover:border-black/20 hover:shadow-sm text-[#1D1D1F]'
+                  }`}
+                >
+                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 mr-4 transition-colors ${
+                    isActive ? 'bg-white/20 text-white' : 'bg-[#F5F5F7] text-[#86868B] group-hover:text-black group-hover:bg-[#E8E8ED]/50'
+                  }`}>
+                    <FileText size={18} />
+                  </div>
+                  
+                  <div className="flex flex-col min-w-0 flex-1">
+                    <h3 className={`font-medium text-[15px] truncate mb-2 ${isActive ? 'text-white' : 'text-[#1D1D1F]'}`}>
+                      {result.note.title}
+                    </h3>
+                    
+                    {/* 搜索片段 */}
+                    <div 
+                      className={`text-[13px] mb-3 leading-relaxed ${isActive ? 'text-white/80' : 'text-[#86868B]'}`}
+                      dangerouslySetInnerHTML={{ __html: result.snippet }}
+                    />
+                    
+                    <div className="flex items-center flex-wrap gap-2.5">
+                      {result.note.tags && result.note.tags.length > 0 && (
+                        <div className="flex items-center gap-1.5 shrink-0 mr-1">
+                          {result.note.tags.map((tag, idx) => (
+                            <span key={idx} className={`text-[10px] uppercase font-medium px-2 py-0.5 rounded transition-colors ${
+                              isActive ? 'bg-white/10 text-white/80' : 'bg-[#E8E8ED]/70 text-[#86868B] group-hover:bg-[#E8E8ED]'
+                            }`}>
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      
+                      <div className={`flex items-center gap-1 text-[11px] ${isActive ? 'text-white/60' : 'text-[#86868B]'}`}>
+                        <TrendingUp size={12} />
+                        <span>权重: {result.weight.toFixed(2)}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {/* 普通笔记列表 */}
+        {!isSearching && (
+          <div className="flex flex-col gap-3">
+            {notes.map(note => {
             const weight = calculateWeight(note)
             const isActive = selectedNoteId === note.id
             return (
@@ -249,8 +375,9 @@ export function NotesPanel() {
             )
           })}
         </div>
+        )}
 
-        {notes.length === 0 && (
+        {!isSearching && notes.length === 0 && (
           <div className="w-full flex flex-col h-[400px] items-center justify-center border-2 border-dashed border-[#E8E8ED] rounded-[2rem] text-[#86868B] mt-4">
             <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center shadow-sm mb-4 border border-[#E8E8ED]">
               <FileText size={24} className="text-[#86868B]" />
@@ -276,17 +403,27 @@ export function NotesPanel() {
                   </p>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedNoteId(null)
-                  setSelectedNote(null)
-                }}
-                className="w-10 h-10 rounded-full border border-black/10 bg-white flex shrink-0 items-center justify-center hover:border-black/20 transition-colors"
-                title="关闭"
-              >
-                <X size={16} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => deleteNote(selectedNoteId)}
+                  className="w-10 h-10 rounded-full border border-red-200 bg-white flex shrink-0 items-center justify-center hover:border-red-400 hover:bg-red-50 transition-colors text-red-600"
+                  title="删除笔记"
+                >
+                  <Trash2 size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedNoteId(null)
+                    setSelectedNote(null)
+                  }}
+                  className="w-10 h-10 rounded-full border border-black/10 bg-white flex shrink-0 items-center justify-center hover:border-black/20 transition-colors"
+                  title="关闭"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto px-6 py-8 md:px-10">

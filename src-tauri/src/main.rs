@@ -30,7 +30,7 @@ use commands::{
     },
     wakapi::{update_wakapi_config, test_wakapi_connection, get_wakapi_stats, get_wakapi_all_time},
     gitea::{update_gitea_config, test_gitea_connection, get_gitea_stats, get_gitea_user, get_gitea_repositories, get_gitea_heatmap, get_gitea_activities},
-    notes::{create_folder, list_folders, create_note, list_notes, get_note, update_note, delete_note},
+    notes::{create_folder, list_folders, create_note, list_notes, get_note, update_note, delete_note, search_notes, index_note, reindex_all_notes, debug_search, test_search},
 };
 use database::Database;
 
@@ -118,6 +118,11 @@ fn main() {
             get_note,
             update_note,
             delete_note,
+            search_notes,
+            index_note,
+            reindex_all_notes,
+            debug_search,
+            test_search,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

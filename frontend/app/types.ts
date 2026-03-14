@@ -202,4 +202,11 @@ export interface Folder {
   created_at: string
 }
 
+export interface NoteSearchResult {
+  note: Note
+  snippet: string
+  rank: number
+  weight: number
+}
+
 export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron' | 'gitea' | 'notes'

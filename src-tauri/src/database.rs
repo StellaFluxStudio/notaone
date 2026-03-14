@@ -107,6 +107,14 @@ pub struct Folder {
     pub created_at: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct NoteSearchResult {
+    pub note: Note,
+    pub snippet: String, // 匹配的文本片段
+    pub rank: f64,       // FTS5 相关性得分
+    pub weight: f64,     // 结合遗忘曲线的权重
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -274,6 +282,18 @@ impl Database {
             "ALTER TABLE notes ADD COLUMN retrieval_count INTEGER NOT NULL DEFAULT 0",
             [],
         );
+
+        // Create FTS5 virtual table for full-text search
+        // Using porter tokenizer for English and unicode61 for Chinese
+        conn.execute(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+                note_id UNINDEXED,
+                title,
+                content,
+                tokenize = 'porter unicode61 remove_diacritics 2'
+            )",
+            [],
+        )?;
 
         Ok(())
     }
@@ -1108,6 +1128,9 @@ impl Database {
 
     pub fn delete_note(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
+        // Delete from FTS5 index first
+        conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
+        // Delete from notes table
         conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
         Ok(())
     }
@@ -1147,5 +1170,135 @@ impl Database {
         let access_frequency = (1.0 + note.access_count as f64).ln();
 
         base_weight * time_decay * access_frequency
+    }
+
+    /// Index note content in FTS5 for full-text search
+    pub fn index_note_content(&self, note_id: &str, title: &str, content: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+
+        // Delete existing index entry if any
+        conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
+
+        // Insert new index entry
+        conn.execute(
+            "INSERT INTO notes_fts (note_id, title, content) VALUES (?1, ?2, ?3)",
+            rusqlite::params![note_id, title, content],
+        )?;
+
+        Ok(())
+    }
+
+    /// Remove note from FTS5 index
+    pub fn remove_note_index(&self, note_id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
+        Ok(())
+    }
+
+    /// Search notes using FTS5 full-text search
+    /// Returns results sorted by combined FTS rank and note weight
+    pub fn search_notes(&self, query: &str, limit: usize) -> Result<Vec<NoteSearchResult>> {
+        let conn = self.conn.lock().unwrap();
+
+        // For Chinese and mixed queries, use prefix matching with wildcards
+        // Split query into tokens and add wildcards
+        let tokens: Vec<String> = query
+            .split_whitespace()
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                // Escape FTS5 special characters
+                let escaped = s
+                    .replace('"', "\"\"")
+                    .replace('\'', "''")
+                    .replace('*', "")
+                    .replace('(', "")
+                    .replace(')', "");
+                // Add wildcard for prefix matching
+                format!("{}*", escaped)
+            })
+            .collect();
+
+        // Join tokens with OR for flexible matching
+        let fts_query = if tokens.is_empty() {
+            return Ok(Vec::new());
+        } else if tokens.len() == 1 {
+            tokens[0].clone()
+        } else {
+            tokens.join(" OR ")
+        };
+
+        // FTS5 query with snippet extraction
+        let mut stmt = conn.prepare(
+            "SELECT 
+                n.id, n.title, n.file_path, n.folder_id, n.tags, 
+                n.created_at, n.updated_at, n.last_accessed_at, n.last_retrieved_at, 
+                n.access_count, n.retrieval_count,
+                snippet(notes_fts, 2, '<mark>', '</mark>', '...', 64) as snippet,
+                bm25(notes_fts) as rank
+             FROM notes_fts 
+             JOIN notes n ON notes_fts.note_id = n.id
+             WHERE notes_fts MATCH ?1
+             ORDER BY rank
+             LIMIT ?2",
+        )?;
+
+        let results = stmt
+            .query_map(rusqlite::params![fts_query, limit as i64], |row| {
+                let tags_json: Option<String> = row.get(4)?;
+                let tags = tags_json.and_then(|s| serde_json::from_str(&s).ok());
+
+                let note = Note {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    file_path: row.get(2)?,
+                    folder_id: row.get(3)?,
+                    tags,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    last_accessed_at: row.get(7)?,
+                    last_retrieved_at: row.get(8)?,
+                    access_count: row.get(9)?,
+                    retrieval_count: row.get(10)?,
+                };
+
+                let snippet: String = row.get(11)?;
+                let rank: f64 = row.get(12)?;
+
+                Ok((note, snippet, rank))
+            })?
+            .collect::<Result<Vec<_>>>()?;
+
+        // Calculate combined weight (FTS rank + forgetting curve weight)
+        let mut search_results: Vec<NoteSearchResult> = results
+            .into_iter()
+            .map(|(note, snippet, rank)| {
+                let note_weight = self.calculate_note_weight(&note);
+                // Combine FTS rank (negative, lower is better) with note weight (positive, higher is better)
+                // Normalize: -rank is positive, add note_weight
+                let combined_weight = -rank + note_weight * 10.0;
+
+                NoteSearchResult {
+                    note,
+                    snippet,
+                    rank,
+                    weight: combined_weight,
+                }
+            })
+            .collect();
+
+        // Sort by combined weight (descending)
+        search_results.sort_by(|a, b| {
+            b.weight
+                .partial_cmp(&a.weight)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        Ok(search_results)
+    }
+
+    /// Debug: Get FTS5 index count
+    pub fn get_fts_index_count(&self) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM notes_fts", [], |row| row.get(0))
     }
 }
