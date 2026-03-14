@@ -65,9 +65,10 @@ pub fn create_note(
 pub fn list_notes(
     state: State<'_, AppState>,
     folder_id: Option<String>,
+    tags: Option<Vec<String>>,
 ) -> Result<Vec<Note>, String> {
     let db = state.db.lock().unwrap();
-    db.list_notes(folder_id.as_deref())
+    db.list_notes(folder_id.as_deref(), tags)
         .map_err(|e| e.to_string())
 }
 
@@ -188,7 +189,7 @@ pub fn index_note(state: State<'_, AppState>, id: String) -> Result<(), String> 
 #[tauri::command]
 pub fn reindex_all_notes(state: State<'_, AppState>) -> Result<usize, String> {
     let db = state.db.lock().unwrap();
-    let notes = db.list_notes(None).map_err(|e| e.to_string())?;
+    let notes = db.list_notes(None, None).map_err(|e| e.to_string())?;
 
     let workspace = state.workspace_dir.lock().unwrap().clone();
     let mut indexed_count = 0;
@@ -216,7 +217,7 @@ pub fn debug_search(state: State<'_, AppState>) -> Result<String, String> {
     let fts_count = db.get_fts_index_count().map_err(|e| e.to_string())?;
 
     // Check notes count
-    let notes = db.list_notes(None).map_err(|e| e.to_string())?;
+    let notes = db.list_notes(None, None).map_err(|e| e.to_string())?;
 
     Ok(format!(
         "笔记总数: {}, FTS 索引数: {}",

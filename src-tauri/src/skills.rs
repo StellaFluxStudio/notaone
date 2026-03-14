@@ -10,6 +10,7 @@ use tauri::State;
 const TODO_MANAGER_SKILL: &str = include_str!("../../skills-default/todo-manager/SKILL.md");
 const PROFILE_SKILL: &str = include_str!("../../skills-default/profile/SKILL.md");
 const NOTE_MANAGER_SKILL: &str = include_str!("../../skills-default/note-manager/SKILL.md");
+const SEARCH_NOTES_SKILL: &str = include_str!("../../skills-default/search-notes/SKILL.md");
 const SUPPORTED_TOOLS: &[&str] = &[
     "todo_create",
     "todo_list",
@@ -26,6 +27,7 @@ const SUPPORTED_TOOLS: &[&str] = &[
     "get_note",
     "update_note",
     "delete_note",
+    "search_notes",
 ];
 
 /// Write built-in skills into the workspace if they don't exist yet.
@@ -36,6 +38,7 @@ pub fn ensure_default_skills(workspace: &Path) {
         ("todo-manager", TODO_MANAGER_SKILL),
         ("profile", PROFILE_SKILL),
         ("note-manager", NOTE_MANAGER_SKILL),
+        ("search-notes", SEARCH_NOTES_SKILL),
     ];
 
     for (name, content) in defaults {

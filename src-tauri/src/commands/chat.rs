@@ -478,11 +478,16 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
             kind: "function".to_string(),
             function: ToolFunctionDefinition {
                 name: "list_notes".to_string(),
-                description: "列出笔记元数据，可按文件夹过滤".to_string(),
+                description: "列出笔记元数据，可按文件夹和标签过滤".to_string(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "folder_id": { "type": "string", "description": "文件夹 ID，可选" }
+                        "folder_id": { "type": "string", "description": "文件夹 ID，可选" },
+                        "tags": { 
+                            "type": "array", 
+                            "items": { "type": "string" },
+                            "description": "标签列表，可选。笔记必须包含所有指定的标签" 
+                        }
                     },
                     "additionalProperties": false
                 }),
@@ -533,6 +538,22 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
                         "id": { "type": "string", "description": "笔记 ID" }
                     },
                     "required": ["id"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "search_notes" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "search_notes".to_string(),
+                description: "全文搜索笔记内容，支持中英文关键词".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "搜索关键词，支持多个词（空格分隔）" },
+                        "limit": { "type": "number", "description": "返回结果数量限制，默认 20" }
+                    },
+                    "required": ["query"],
                     "additionalProperties": false
                 }),
             },
@@ -989,10 +1010,11 @@ async fn execute_tool_call(
         }
         "list_notes" => {
             let folder_id = arg_string(&args, "folder_id");
+            let tags = optional_string_array(&args, "tags");
 
             let notes = {
                 let db = state.db.lock().unwrap();
-                db.list_notes(folder_id.as_deref()).map_err(|e| e.to_string())?
+                db.list_notes(folder_id.as_deref(), tags).map_err(|e| e.to_string())?
             };
 
             Ok(json!({ "ok": true, "count": notes.len(), "notes": notes }))
@@ -1079,6 +1101,24 @@ async fn execute_tool_call(
 
             let _ = app.emit("note-changed", json!({ "action": "deleted", "id": id }));
             Ok(json!({ "ok": true }))
+        }
+        "search_notes" => {
+            let query = arg_string(&args, "query").ok_or_else(|| "search_notes 缺少 query".to_string())?;
+            let limit = args.get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(20);
+
+            let results = {
+                let db = state.db.lock().unwrap();
+                db.search_notes(&query, limit).map_err(|e| e.to_string())?
+            };
+
+            Ok(json!({ 
+                "ok": true, 
+                "count": results.len(), 
+                "results": results 
+            }))
         }
         _ => Err(format!("未知工具: {}", name)),
     }

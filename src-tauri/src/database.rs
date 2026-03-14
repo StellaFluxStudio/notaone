@@ -1002,26 +1002,42 @@ impl Database {
         })
     }
 
-    pub fn list_notes(&self, folder_id: Option<&str>) -> Result<Vec<Note>> {
+    pub fn list_notes(
+        &self,
+        folder_id: Option<&str>,
+        tags: Option<Vec<String>>,
+    ) -> Result<Vec<Note>> {
         let conn = self.conn.lock().unwrap();
 
-        let (query, params): (String, Vec<String>) = if let Some(fid) = folder_id {
-            (
-                "SELECT id, title, file_path, folder_id, tags, created_at, updated_at, \
-                 last_accessed_at, last_retrieved_at, access_count, retrieval_count \
-                 FROM notes WHERE folder_id = ?1 ORDER BY updated_at DESC"
-                    .to_string(),
-                vec![fid.to_string()],
-            )
+        let mut conditions = Vec::new();
+        let mut params: Vec<String> = Vec::new();
+
+        // Add folder filter
+        if let Some(fid) = folder_id {
+            params.push(fid.to_string());
+            conditions.push(format!("folder_id = ?{}", params.len()));
+        }
+
+        // Add tags filter (note must have ALL specified tags)
+        if let Some(tag_list) = tags {
+            for tag in tag_list {
+                params.push(format!("%\"{}\":%", tag));
+                conditions.push(format!("tags LIKE ?{}", params.len()));
+            }
+        }
+
+        let where_clause = if conditions.is_empty() {
+            String::new()
         } else {
-            (
-                "SELECT id, title, file_path, folder_id, tags, created_at, updated_at, \
-                 last_accessed_at, last_retrieved_at, access_count, retrieval_count \
-                 FROM notes ORDER BY updated_at DESC"
-                    .to_string(),
-                vec![],
-            )
+            format!("WHERE {}", conditions.join(" AND "))
         };
+
+        let query = format!(
+            "SELECT id, title, file_path, folder_id, tags, created_at, updated_at, \
+             last_accessed_at, last_retrieved_at, access_count, retrieval_count \
+             FROM notes {} ORDER BY updated_at DESC",
+            where_clause
+        );
 
         let mut stmt = conn.prepare(&query)?;
         let notes = stmt
