@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock, GitBranch, BookOpen } from 'lucide-react'
+import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock, GitBranch, BookOpen, Square } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -33,6 +33,7 @@ export default function AppLayout() {
   const [streamingReasoning, setStreamingReasoning] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
   const [requiresNewSession, setRequiresNewSession] = useState(false)
+  const [abortController, setAbortController] = useState<AbortController | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const streamListenerReadyRef = useRef(false)
   const inactivityTimerRef = useRef<number | null>(null)
@@ -213,6 +214,17 @@ export default function AppLayout() {
     }
   }
 
+  const handleStop = () => {
+    if (abortController) {
+      abortController.abort()
+      setAbortController(null)
+    }
+    setLoading(false)
+    setIsStreaming(false)
+    setStreamingContent('')
+    setStreamingReasoning('')
+  }
+
   if (!mounted) return null
 
   return (
@@ -371,13 +383,23 @@ export default function AppLayout() {
                 disabled={loading}
                 className="w-full bg-transparent outline-none text-sm placeholder-[#86868B]"
               />
-              <button
-                onClick={handleSend}
-                disabled={loading || !input.trim()}
-                className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center hover:scale-105 transition-transform flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Sparkles size={12} />
-              </button>
+              {(loading || isStreaming) ? (
+                <button
+                  onClick={handleStop}
+                  className="w-8 h-8 rounded-full bg-red-500 text-white flex items-center justify-center hover:bg-red-600 transition-colors flex-shrink-0"
+                  title="停止生成"
+                >
+                  <Square size={12} fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  onClick={handleSend}
+                  disabled={!input.trim()}
+                  className="w-8 h-8 rounded-full bg-black text-white flex items-center justify-center hover:scale-105 transition-transform flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Sparkles size={12} />
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -995,11 +995,11 @@ async fn execute_tool_call(
                     .map_err(|e| format!("写入笔记文件失败: {}", e))?;
 
                 let db = state.db.lock().unwrap();
-                let note = db.create_note(&id, &title, &file_path, folder_id.as_deref(), tags)
+                let note = db.create_note(&id, &title, &file_path, folder_id.as_deref(), tags.clone())
                     .map_err(|e| e.to_string())?;
                 
                 // Index content for full-text search
-                db.index_note_content(&id, &title, &content)
+                db.index_note_content(&id, &title, &content, tags.as_ref())
                     .map_err(|e| e.to_string())?;
                 
                 note
@@ -1066,12 +1066,19 @@ async fn execute_tool_call(
 
             {
                 let db = state.db.lock().unwrap();
-                db.update_note(&id, title.as_deref(), folder_id.as_deref(), tags)
+                db.update_note(&id, title.as_deref(), folder_id.as_deref(), tags.clone())
                     .map_err(|e| e.to_string())?;
+                
+                // Get final tags (either new tags or existing tags)
+                let final_tags = if tags.is_some() {
+                    tags.as_ref()
+                } else {
+                    note.tags.as_ref()
+                };
                 
                 // Re-index with updated title or content
                 let final_title = title.as_deref().unwrap_or(&note.title);
-                db.index_note_content(&id, final_title, &final_content)
+                db.index_note_content(&id, final_title, &final_content, final_tags)
                     .map_err(|e| e.to_string())?;
             }
 

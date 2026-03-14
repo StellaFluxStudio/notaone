@@ -51,10 +51,28 @@ fn main() {
             let db = Database::new(db_path_for_workspace(&workspace_dir))
                 .expect("Failed to initialize database");
 
+            // Check if FTS5 index needs rebuilding after migration
+            let fts_count = db.get_fts_index_count().unwrap_or(0);
+            let notes = db.list_notes(None, None).unwrap_or_default();
+            
+            if fts_count == 0 && !notes.is_empty() {
+                eprintln!("检测到 FTS5 索引为空，自动重建 {} 条笔记的索引...", notes.len());
+                let mut indexed = 0;
+                for note in &notes {
+                    let full_path = workspace_dir.join(".pi").join(&note.file_path);
+                    if let Ok(content) = std::fs::read_to_string(&full_path) {
+                        if db.index_note_content(&note.id, &note.title, &content, note.tags.as_ref()).is_ok() {
+                            indexed += 1;
+                        }
+                    }
+                }
+                eprintln!("索引重建完成：{} 条", indexed);
+            }
+
             app.manage(AppState {
                 db: Mutex::new(db),
                 app_data_dir: app_dir,
-                workspace_dir: Mutex::new(workspace_dir),
+                workspace_dir: Mutex::new(workspace_dir.clone()),
             });
 
             Ok(())

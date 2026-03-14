@@ -283,6 +283,21 @@ impl Database {
             [],
         );
 
+        // Check if FTS5 table needs migration (old structure without tags column)
+        let needs_migration = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('notes_fts') WHERE name='tags'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            == 0;
+
+        if needs_migration {
+            eprintln!("检测到旧的 FTS5 表结构，正在迁移...");
+            let _ = conn.execute("DROP TABLE IF EXISTS notes_fts", []);
+        }
+
         // Create FTS5 virtual table for full-text search
         // Using porter tokenizer for English and unicode61 for Chinese
         conn.execute(
@@ -290,6 +305,7 @@ impl Database {
                 note_id UNINDEXED,
                 title,
                 content,
+                tags,
                 tokenize = 'porter unicode61 remove_diacritics 2'
             )",
             [],
@@ -1189,16 +1205,25 @@ impl Database {
     }
 
     /// Index note content in FTS5 for full-text search
-    pub fn index_note_content(&self, note_id: &str, title: &str, content: &str) -> Result<()> {
+    pub fn index_note_content(
+        &self,
+        note_id: &str,
+        title: &str,
+        content: &str,
+        tags: Option<&Vec<String>>,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
 
         // Delete existing index entry if any
         conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", [note_id])?;
 
+        // Convert tags to space-separated string for indexing
+        let tags_text = tags.map(|t| t.join(" ")).unwrap_or_default();
+
         // Insert new index entry
         conn.execute(
-            "INSERT INTO notes_fts (note_id, title, content) VALUES (?1, ?2, ?3)",
-            rusqlite::params![note_id, title, content],
+            "INSERT INTO notes_fts (note_id, title, content, tags) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![note_id, title, content, tags_text],
         )?;
 
         Ok(())

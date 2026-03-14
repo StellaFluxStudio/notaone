@@ -47,11 +47,11 @@ pub fn create_note(
     // Create database record
     let db = state.db.lock().unwrap();
     let note = db
-        .create_note(&id, &title, &file_path, folder_id.as_deref(), tags)
+        .create_note(&id, &title, &file_path, folder_id.as_deref(), tags.clone())
         .map_err(|e| e.to_string())?;
 
     // Index content for full-text search
-    db.index_note_content(&id, &title, &content)
+    db.index_note_content(&id, &title, &content, tags.as_ref())
         .map_err(|e| e.to_string())?;
 
     let _ = app.emit(
@@ -119,12 +119,19 @@ pub fn update_note(
     };
 
     // Update database metadata
-    db.update_note(&id, title.as_deref(), folder_id.as_deref(), tags)
+    db.update_note(&id, title.as_deref(), folder_id.as_deref(), tags.clone())
         .map_err(|e| e.to_string())?;
+
+    // Get final tags (either new tags or existing tags)
+    let final_tags = if tags.is_some() {
+        tags.as_ref()
+    } else {
+        note.tags.as_ref()
+    };
 
     // Re-index with updated title or content
     let final_title = title.as_deref().unwrap_or(&note.title);
-    db.index_note_content(&id, final_title, &final_content)
+    db.index_note_content(&id, final_title, &final_content, final_tags)
         .map_err(|e| e.to_string())?;
 
     let _ = app.emit(
@@ -182,7 +189,7 @@ pub fn index_note(state: State<'_, AppState>, id: String) -> Result<(), String> 
     let full_path = workspace.join(".pi").join(&note.file_path);
     let content = std::fs::read_to_string(&full_path).map_err(|e| e.to_string())?;
 
-    db.index_note_content(&id, &note.title, &content)
+    db.index_note_content(&id, &note.title, &content, note.tags.as_ref())
         .map_err(|e| e.to_string())
 }
 
@@ -198,7 +205,7 @@ pub fn reindex_all_notes(state: State<'_, AppState>) -> Result<usize, String> {
         let full_path = workspace.join(".pi").join(&note.file_path);
         if let Ok(content) = std::fs::read_to_string(&full_path) {
             if db
-                .index_note_content(&note.id, &note.title, &content)
+                .index_note_content(&note.id, &note.title, &content, note.tags.as_ref())
                 .is_ok()
             {
                 indexed_count += 1;

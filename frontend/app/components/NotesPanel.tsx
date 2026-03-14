@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { FolderOpen, FileText, Tag, Clock, TrendingUp, ChevronRight, ChevronDown, X, Search, Trash2 } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -196,6 +197,82 @@ export function NotesPanel() {
     )
   }
 
+  if (selectedNoteId) {
+    return (
+      <div className="max-w-5xl mx-auto h-full flex flex-col bg-white border border-[#E8E8ED]/80 rounded-3xl shadow-sm overflow-hidden mb-8">
+        <div className="px-8 py-6 border-b border-[#E8E8ED]/80 flex items-start justify-between gap-6 bg-[#F5F5F7]/30">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-3 mb-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedNoteId(null)
+                  setSelectedNote(null)
+                }}
+                className="w-8 h-8 rounded-full bg-black/5 hover:bg-black/10 flex items-center justify-center transition-colors text-black"
+                title="返回列表"
+              >
+                <ChevronRight size={16} className="rotate-180" />
+              </button>
+              <p className="text-[11px] uppercase tracking-[0.2em] text-[#86868B] font-bold">笔记详情</p>
+            </div>
+            <h2 className="text-3xl font-serif font-medium break-words text-[#1D1D1F]">
+              {selectedNote?.note.title ?? '加载中...'}
+            </h2>
+            {selectedNote && (
+              <p className="text-[13px] text-[#86868B] mt-3 flex items-center gap-2">
+                <Clock size={12} />
+                更新于 {new Date(selectedNote.note.updated_at).toLocaleString('zh-CN')}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-2 mt-2">
+            <button
+              type="button"
+              onClick={() => deleteNote(selectedNoteId)}
+              className="w-10 h-10 rounded-xl border border-red-200 bg-white flex shrink-0 items-center justify-center hover:border-red-400 hover:bg-red-50 transition-colors text-red-600 shadow-sm"
+              title="删除笔记"
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-8 py-10 md:px-12 bg-white scrollbar-hide">
+          {detailLoading && !selectedNote ? (
+            <div className="flex flex-col items-center justify-center h-full text-[#86868B]">
+              <div className="w-6 h-6 border-2 border-black/20 border-t-black rounded-full animate-spin mb-4" />
+              <p className="text-sm">正在加载笔记内容...</p>
+            </div>
+          ) : selectedNote ? (
+            <div className="space-y-8 max-w-3xl mx-auto">
+              {selectedNote.note.tags && selectedNote.note.tags.length > 0 && (
+                <div className="flex flex-wrap gap-2 mb-8">
+                  {selectedNote.note.tags.map(tag => (
+                    <span key={tag} className="px-3 py-1 text-[11px] uppercase tracking-wider font-medium rounded-lg bg-[#F5F5F7] text-[#86868B] border border-[#E8E8ED]">
+                      # {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <article className="prose prose-sm md:prose-base lg:prose-lg max-w-none prose-headings:font-serif prose-headings:font-medium prose-a:text-blue-600 prose-img:rounded-xl">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {selectedNote.content}
+                </ReactMarkdown>
+              </article>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center h-full text-[#86868B]">
+              <FileText size={48} className="opacity-20 mb-4" />
+              <p className="text-sm">这条笔记不存在或加载失败。</p>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="max-w-7xl mx-auto h-full flex gap-6 lg:gap-8">
       {/* 左侧：文件夹树 */}
@@ -387,76 +464,6 @@ export function NotesPanel() {
           </div>
         )}
       </div>
-
-      {selectedNoteId && (
-        <div className="fixed inset-0 z-[60] bg-black/30 backdrop-blur-sm flex justify-center items-center p-4 sm:p-8">
-          <div className="w-full max-w-4xl h-full max-h-[90vh] bg-[#F5F5F7] rounded-2xl border border-black/5 shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-6 py-5 border-b border-black/5 flex items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <p className="text-xs uppercase tracking-[0.2em] text-[#86868B] mb-2">笔记详情</p>
-                <h2 className="text-3xl font-serif font-medium break-words">
-                  {selectedNote?.note.title ?? '加载中...'}
-                </h2>
-                {selectedNote && (
-                  <p className="text-sm text-[#86868B] mt-2">
-                    更新于 {new Date(selectedNote.note.updated_at).toLocaleString('zh-CN')}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => deleteNote(selectedNoteId)}
-                  className="w-10 h-10 rounded-full border border-red-200 bg-white flex shrink-0 items-center justify-center hover:border-red-400 hover:bg-red-50 transition-colors text-red-600"
-                  title="删除笔记"
-                >
-                  <Trash2 size={16} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedNoteId(null)
-                    setSelectedNote(null)
-                  }}
-                  className="w-10 h-10 rounded-full border border-black/10 bg-white flex shrink-0 items-center justify-center hover:border-black/20 transition-colors"
-                  title="关闭"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-6 py-8 md:px-10">
-              {detailLoading && !selectedNote ? (
-                <div className="apple-card p-8 text-[#86868B] text-sm text-center">正在加载笔记内容...</div>
-              ) : selectedNote ? (
-                <div className="space-y-6 max-w-3xl mx-auto">
-                  {selectedNote.note.tags && selectedNote.note.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {selectedNote.note.tags.map(tag => (
-                        <span key={tag} className="px-3 py-1 text-xs rounded-full bg-black text-white/90 flex items-center gap-1.5">
-                          <Tag size={12} />
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="apple-card p-8 bg-white/50">
-                    <article className="prose prose-sm md:prose-base max-w-none prose-headings:font-serif prose-headings:font-medium prose-a:text-blue-600">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {selectedNote.content}
-                      </ReactMarkdown>
-                    </article>
-                  </div>
-                </div>
-              ) : (
-                <div className="apple-card p-8 text-[#86868B] text-sm text-center">这条笔记不存在或加载失败。</div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }
