@@ -9,6 +9,7 @@ mod commands;
 mod scheduler;
 mod wakapi;
 mod gitea;
+mod api_adapter;
 
 use std::sync::Mutex;
 use tauri::Manager;

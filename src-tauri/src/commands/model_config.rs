@@ -6,12 +6,13 @@ use tauri::State;
 pub fn create_model_config(
     state: State<'_, AppState>,
     name: String,
+    api_type: String,
     base_url: String,
     model: String,
     api_key: String,
 ) -> Result<ModelConfig, String> {
     let db = state.db.lock().unwrap();
-    db.create_model_config(&name, &base_url, &model, &api_key)
+    db.create_model_config(&name, &api_type, &base_url, &model, &api_key)
         .map_err(|e| e.to_string())
 }
 
@@ -26,12 +27,13 @@ pub fn update_model_config(
     state: State<'_, AppState>,
     id: i64,
     name: String,
+    api_type: String,
     base_url: String,
     model: String,
     api_key: String,
 ) -> Result<(), String> {
     let db = state.db.lock().unwrap();
-    db.update_model_config(id, &name, &base_url, &model, &api_key)
+    db.update_model_config(id, &name, &api_type, &base_url, &model, &api_key)
         .map_err(|e| e.to_string())
 }
 

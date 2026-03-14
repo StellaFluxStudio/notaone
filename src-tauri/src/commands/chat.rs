@@ -8,6 +8,7 @@ use crate::database::{ChatMessage, ChatSession};
 use crate::skills::{parse_skill_markdown, skill_body};
 use crate::state::AppState;
 use crate::workspace::skills_dir;
+use crate::api_adapter::{get_adapter, UnifiedMessage, UnifiedToolCall, UnifiedToolDefinition};
 
 const MAX_TOOL_ITERATIONS: usize = 12;
 const FINAL_READY_TOKEN: &str = "FINAL_READY";
@@ -93,6 +94,56 @@ pub struct StreamChunk {
 #[derive(Clone, Serialize)]
 pub struct StreamReasoning {
     pub content: String,
+}
+
+// Conversion functions between ApiMessage and UnifiedMessage
+fn api_message_to_unified(msg: &ApiMessage) -> UnifiedMessage {
+    UnifiedMessage {
+        role: msg.role.clone(),
+        content: msg.content.clone(),
+        reasoning: None, // ApiMessage doesn't have reasoning field
+        tool_calls: msg.tool_calls.as_ref().map(|calls| {
+            calls
+                .iter()
+                .map(|tc| UnifiedToolCall {
+                    id: tc.id.clone(),
+                    name: tc.function.name.clone(),
+                    arguments: tc.function.arguments.clone(),
+                })
+                .collect()
+        }),
+        tool_call_id: msg.tool_call_id.clone(),
+    }
+}
+
+fn unified_to_api_message(msg: &UnifiedMessage) -> ApiMessage {
+    // Note: reasoning is handled separately in chat flow, not stored in ApiMessage
+    ApiMessage {
+        role: msg.role.clone(),
+        content: msg.content.clone(),
+        tool_call_id: msg.tool_call_id.clone(),
+        tool_calls: msg.tool_calls.as_ref().map(|calls| {
+            calls
+                .iter()
+                .map(|tc| ToolCall {
+                    id: tc.id.clone(),
+                    kind: "function".to_string(),
+                    function: ToolFunctionCall {
+                        name: tc.name.clone(),
+                        arguments: tc.arguments.clone(),
+                    },
+                })
+                .collect()
+        }),
+    }
+}
+
+fn tool_definition_to_unified(tool: &ToolDefinition) -> UnifiedToolDefinition {
+    UnifiedToolDefinition {
+        name: tool.function.name.clone(),
+        description: tool.function.description.clone(),
+        parameters: tool.function.parameters.clone(),
+    }
 }
 
 fn save_chat_message(
@@ -564,23 +615,39 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
 
 async fn call_chat_non_stream(
     client: &reqwest::Client,
+    api_type: &str,
     base_url: &str,
     api_key: &str,
     model: &str,
     messages: &[ApiMessage],
     tools: &[ToolDefinition],
-) -> Result<ApiMessage, String> {
-    let request_body = ChatRequest {
-        model: model.to_string(),
-        messages: messages.to_vec(),
-        stream: false,
-        tools: if tools.is_empty() { None } else { Some(tools.to_vec()) },
-    };
-
-    let response = client
-        .post(format!("{}/chat/completions", base_url.trim_end_matches('/')))
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Content-Type", "application/json")
+) -> Result<(ApiMessage, Option<String>), String> {
+    // Get the appropriate adapter
+    let adapter = get_adapter(api_type)?;
+    
+    // Convert to unified format
+    let unified_messages: Vec<UnifiedMessage> = messages.iter().map(api_message_to_unified).collect();
+    let unified_tools: Vec<UnifiedToolDefinition> = tools.iter().map(tool_definition_to_unified).collect();
+    
+    // Build request using adapter
+    let request_body = adapter.build_request(model, &unified_messages, &unified_tools, false)?;
+    
+    // Get endpoint and headers from adapter
+    let mut endpoint = adapter.get_endpoint(base_url);
+    let headers = adapter.build_headers(api_key);
+    
+    // Special handling for Google Gemini
+    if api_type == "google" {
+        endpoint = format!("{}/{}:generateContent?key={}", endpoint, model, api_key);
+    }
+    
+    // Build request
+    let mut req = client.post(&endpoint);
+    for (key, value) in headers {
+        req = req.header(key, value);
+    }
+    
+    let response = req
         .json(&request_body)
         .send()
         .await
@@ -592,39 +659,55 @@ async fn call_chat_non_stream(
         return Err(format!("API 错误 ({}): {}", status, err));
     }
 
-    let body: ChatResponse = response
+    let body: Value = response
         .json()
         .await
         .map_err(|e| format!("解析模型响应失败: {}", e))?;
 
-    let assistant = body
-        .choices
-        .first()
-        .and_then(|c| c.message.clone())
-        .ok_or_else(|| "模型未返回 assistant message".to_string())?;
-
-    Ok(assistant)
+    // Parse response using adapter
+    let unified_response = adapter.parse_response(body)?;
+    
+    // Extract reasoning before converting
+    let reasoning = unified_response.reasoning.clone();
+    
+    // Convert back to ApiMessage
+    Ok((unified_to_api_message(&unified_response), reasoning))
 }
 
 async fn call_chat_stream_final(
     app: &AppHandle,
     client: &reqwest::Client,
+    api_type: &str,
     base_url: &str,
     api_key: &str,
     model: &str,
     messages: &[ApiMessage],
 ) -> Result<(String, String), String> {
-    let request_body = ChatRequest {
-        model: model.to_string(),
-        messages: messages.to_vec(),
-        stream: true,
-        tools: None,
-    };
+    // Get the appropriate adapter
+    let adapter = get_adapter(api_type)?;
+    
+    // Convert to unified format
+    let unified_messages: Vec<UnifiedMessage> = messages.iter().map(api_message_to_unified).collect();
+    
+    // Build request using adapter
+    let request_body = adapter.build_request(model, &unified_messages, &[], true)?;
+    
+    // Get endpoint and headers from adapter
+    let mut endpoint = adapter.get_endpoint(base_url);
+    let headers = adapter.build_headers(api_key);
+    
+    // Special handling for Google Gemini
+    if api_type == "google" {
+        endpoint = format!("{}/{}:streamGenerateContent?key={}", endpoint, model, api_key);
+    }
+    
+    // Build request
+    let mut req = client.post(&endpoint);
+    for (key, value) in headers {
+        req = req.header(key, value);
+    }
 
-    let response = client
-        .post(format!("{}/chat/completions", base_url.trim_end_matches('/')))
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Content-Type", "application/json")
+    let response = req
         .json(&request_body)
         .send()
         .await
@@ -649,45 +732,24 @@ async fn call_chat_stream_final(
         if line.is_empty() {
             continue;
         }
-        let Some(json_str) = line.strip_prefix("data: ") else {
-            continue;
-        };
-        if json_str == "[DONE]" {
-            break;
-        }
+        
+        // Use adapter to parse stream chunk
+        if let Ok(Some(chunk)) = adapter.parse_stream_chunk(&line) {
+            if let Some(reasoning_piece) = chunk.reasoning {
+                full_reasoning = merge_overlap(&full_reasoning, &reasoning_piece);
+                let _ = app.emit(
+                    "stream-reasoning",
+                    StreamReasoning {
+                        content: full_reasoning.clone(),
+                    },
+                );
+            }
 
-        if let Ok(parsed) = serde_json::from_str::<ChatResponse>(json_str) {
-            if let Some(choice) = parsed.choices.first() {
-                if let Some(delta) = &choice.delta {
-                    let reasoning_piece = delta
-                        .reasoning_content
-                        .as_deref()
-                        .or(delta.reasoning.as_deref())
-                        .or(delta.thinking.as_deref())
-                        .unwrap_or("");
-
-                    if !reasoning_piece.is_empty() {
-                        full_reasoning = merge_overlap(&full_reasoning, reasoning_piece);
-                        let _ = app.emit(
-                            "stream-reasoning",
-                            StreamReasoning {
-                                content: full_reasoning.clone(),
-                            },
-                        );
-                    }
-
-                    if let Some(chunk) = &delta.content {
-                        if !chunk.is_empty() {
-                            full_response = merge_overlap(&full_response, chunk);
-                            let _ = app.emit(
-                                "stream-chunk",
-                                StreamChunk {
-                                    content: full_response.clone(),
-                                },
-                            );
-                        }
-                    }
-                }
+            if let Some(content_piece) = chunk.content {
+                full_response = merge_overlap(&full_response, &content_piece);
+                let _ = app.emit("stream-chunk", StreamChunk {
+                    content: full_response.clone(),
+                });
             }
         }
     }
@@ -1170,9 +1232,9 @@ pub async fn send_message(
 
     let config = {
         let db = state.db.lock().unwrap();
-        db.get_config().map_err(|e| e.to_string())?
+        db.get_active_model_config().map_err(|e| e.to_string())?
     }
-    .ok_or_else(|| "请先在「设置」页面填写 API Base URL、Model 和 API Key，然后保存。".to_string())?;
+    .ok_or_else(|| "请先在「设置」页面添加并激活一个模型配置。".to_string())?;
 
     let workspace = state.workspace_dir.lock().unwrap().clone();
 
@@ -1282,8 +1344,9 @@ pub async fn send_message(
     let mut ready_for_final_answer = false;
 
     for _ in 0..MAX_TOOL_ITERATIONS {
-        let mut assistant = call_chat_non_stream(
+        let (mut assistant, reasoning) = call_chat_non_stream(
             &client,
+            &config.api_type,
             &config.base_url,
             &config.api_key,
             &config.model,
@@ -1291,6 +1354,13 @@ pub async fn send_message(
             &tools,
         )
         .await?;
+        
+        // Save reasoning if present
+        if let Some(thinking) = reasoning {
+            if !thinking.trim().is_empty() {
+                save_chat_message(&state, &session_id, "reasoning", &thinking)?;
+            }
+        }
 
         let mut tool_calls = assistant.tool_calls.clone().unwrap_or_default();
         if tool_calls.is_empty() {
@@ -1305,8 +1375,9 @@ pub async fn send_message(
                     tool_calls: None,
                 });
 
-                let follow_up = call_chat_non_stream(
+                let (follow_up, follow_up_reasoning) = call_chat_non_stream(
                     &client,
+                    &config.api_type,
                     &config.base_url,
                     &config.api_key,
                     &config.model,
@@ -1314,6 +1385,13 @@ pub async fn send_message(
                     &tools,
                 )
                 .await?;
+                
+                // Save follow-up reasoning if present
+                if let Some(thinking) = follow_up_reasoning {
+                    if !thinking.trim().is_empty() {
+                        save_chat_message(&state, &session_id, "reasoning", &thinking)?;
+                    }
+                }
 
                 let follow_up_tool_calls = follow_up.tool_calls.clone().unwrap_or_default();
                 if !follow_up_tool_calls.is_empty() {
@@ -1434,6 +1512,7 @@ pub async fn send_message(
     let (final_response, final_reasoning) = call_chat_stream_final(
         &app,
         &client,
+        &config.api_type,
         &config.base_url,
         &config.api_key,
         &config.model,

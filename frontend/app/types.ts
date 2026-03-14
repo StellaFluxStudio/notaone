@@ -46,6 +46,7 @@ export interface Config {
 export interface ModelConfig {
   id: number
   name: string
+  api_type: string // "openai", "anthropic", "google"
   base_url: string
   model: string
   api_key: string

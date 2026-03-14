@@ -27,6 +27,7 @@ pub struct AppConfig {
 pub struct ModelConfig {
     pub id: i64,
     pub name: String,
+    pub api_type: String, // "openai", "anthropic", "google"
     pub base_url: String,
     pub model: String,
     pub api_key: String,
@@ -188,6 +189,7 @@ impl Database {
             "CREATE TABLE IF NOT EXISTS model_configs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
+                api_type TEXT NOT NULL DEFAULT 'openai',
                 base_url TEXT NOT NULL,
                 model TEXT NOT NULL,
                 api_key TEXT NOT NULL,
@@ -200,6 +202,12 @@ impl Database {
         // Migrate: add active_model_config_id to app_config
         let _ = conn.execute(
             "ALTER TABLE app_config ADD COLUMN active_model_config_id INTEGER",
+            [],
+        );
+
+        // Migrate: add api_type to model_configs
+        let _ = conn.execute(
+            "ALTER TABLE model_configs ADD COLUMN api_type TEXT NOT NULL DEFAULT 'openai'",
             [],
         );
 
@@ -441,6 +449,7 @@ impl Database {
     pub fn create_model_config(
         &self,
         name: &str,
+        api_type: &str,
         base_url: &str,
         model: &str,
         api_key: &str,
@@ -449,8 +458,8 @@ impl Database {
         let now = chrono::Utc::now().to_rfc3339();
 
         conn.execute(
-            "INSERT INTO model_configs (name, base_url, model, api_key, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![name, base_url, model, api_key, &now, &now],
+            "INSERT INTO model_configs (name, api_type, base_url, model, api_key, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![name, api_type, base_url, model, api_key, &now, &now],
         )?;
 
         let id = conn.last_insert_rowid();
@@ -458,6 +467,7 @@ impl Database {
         Ok(ModelConfig {
             id,
             name: name.to_string(),
+            api_type: api_type.to_string(),
             base_url: base_url.to_string(),
             model: model.to_string(),
             api_key: api_key.to_string(),
@@ -469,7 +479,7 @@ impl Database {
     pub fn list_model_configs(&self) -> Result<Vec<ModelConfig>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, base_url, model, api_key, created_at, updated_at FROM model_configs ORDER BY created_at DESC"
+            "SELECT id, name, api_type, base_url, model, api_key, created_at, updated_at FROM model_configs ORDER BY created_at DESC"
         )?;
 
         let configs = stmt
@@ -477,11 +487,12 @@ impl Database {
                 Ok(ModelConfig {
                     id: row.get(0)?,
                     name: row.get(1)?,
-                    base_url: row.get(2)?,
-                    model: row.get(3)?,
-                    api_key: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
+                    api_type: row.get(2)?,
+                    base_url: row.get(3)?,
+                    model: row.get(4)?,
+                    api_key: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
                 })
             })?
             .collect::<Result<Vec<_>>>()?;
@@ -493,6 +504,7 @@ impl Database {
         &self,
         id: i64,
         name: &str,
+        api_type: &str,
         base_url: &str,
         model: &str,
         api_key: &str,
@@ -501,8 +513,8 @@ impl Database {
         let now = chrono::Utc::now().to_rfc3339();
 
         conn.execute(
-            "UPDATE model_configs SET name = ?1, base_url = ?2, model = ?3, api_key = ?4, updated_at = ?5 WHERE id = ?6",
-            rusqlite::params![name, base_url, model, api_key, &now, id],
+            "UPDATE model_configs SET name = ?1, api_type = ?2, base_url = ?3, model = ?4, api_key = ?5, updated_at = ?6 WHERE id = ?7",
+            rusqlite::params![name, api_type, base_url, model, api_key, &now, id],
         )?;
 
         Ok(())
@@ -540,23 +552,25 @@ impl Database {
             .query_row(
                 "SELECT active_model_config_id FROM app_config LIMIT 1",
                 [],
-                |row| row.get(0),
+                |row| row.get::<_, Option<i64>>(0),
             )
-            .optional()?;
+            .optional()?
+            .flatten();
 
         if let Some(id) = active_id {
             conn.query_row(
-                "SELECT id, name, base_url, model, api_key, created_at, updated_at FROM model_configs WHERE id = ?1",
+                "SELECT id, name, api_type, base_url, model, api_key, created_at, updated_at FROM model_configs WHERE id = ?1",
                 [id],
                 |row| {
                     Ok(ModelConfig {
                         id: row.get(0)?,
                         name: row.get(1)?,
-                        base_url: row.get(2)?,
-                        model: row.get(3)?,
-                        api_key: row.get(4)?,
-                        created_at: row.get(5)?,
-                        updated_at: row.get(6)?,
+                        api_type: row.get(2)?,
+                        base_url: row.get(3)?,
+                        model: row.get(4)?,
+                        api_key: row.get(5)?,
+                        created_at: row.get(6)?,
+                        updated_at: row.get(7)?,
                     })
                 },
             ).optional()

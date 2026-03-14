@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { CheckCircle2, Cpu, FolderOpen, Globe, Key, Activity, GitBranch } from 'lucide-react'
+import { CheckCircle2, FolderOpen, Globe, Key, Activity, GitBranch } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { Config, WorkspaceConfig } from '../types'
 import { SettingField } from './ui/SettingField'
+import { ModelConfigManager } from './ModelConfigManager'
 
 export function SettingsPanel() {
-  const [baseUrl, setBaseUrl] = useState('')
-  const [model, setModel] = useState('')
-  const [apiKey, setApiKey] = useState('')
   const [workspaceDir, setWorkspaceDir] = useState('')
   const [resolvedDataDir, setResolvedDataDir] = useState('')
   const [resolvedSkillsDir, setResolvedSkillsDir] = useState('')
@@ -28,9 +26,6 @@ export function SettingsPanel() {
         invoke<WorkspaceConfig>('get_workspace_config'),
       ])
       if (config) {
-        setBaseUrl(config.base_url)
-        setModel(config.model)
-        setApiKey(config.api_key)
         setWakapiUrl(config.wakapi_url || '')
         setWakapiApiKey(config.wakapi_api_key || '')
         setGiteaUrl(config.gitea_url || '')
@@ -49,15 +44,14 @@ export function SettingsPanel() {
   }, [loadConfig])
 
   const handleSave = async () => {
-    if (!workspaceDir || !baseUrl || !model || !apiKey) {
-      setMessage('请填写所有字段')
+    if (!workspaceDir) {
+      setMessage('请填写工作目录')
       return
     }
     setLoading(true)
     setMessage('')
     try {
       await invoke('set_workspace_directory', { workspaceDir })
-      await invoke('save_config', { baseUrl, model, apiKey })
       const workspace = await invoke<WorkspaceConfig>('get_workspace_config')
       setResolvedDataDir(workspace.data_dir)
       setResolvedSkillsDir(workspace.skills_dir)
@@ -148,10 +142,13 @@ export function SettingsPanel() {
         <p className="text-[#86868B] mb-8">配置 AI 接口、凭证与工作目录</p>
       </div>
 
-      {/* AI 配置 */}
+      {/* 模型配置管理 */}
+      <ModelConfigManager />
+
+      {/* 工作目录配置 */}
       <div className="apple-card p-8 space-y-6">
         <h2 className="text-xl font-medium flex items-center gap-2">
-          <Cpu size={20} /> AI 配置
+          <FolderOpen size={20} /> 工作目录配置
         </h2>
         
         <SettingField
@@ -165,10 +162,6 @@ export function SettingsPanel() {
           <p>数据目录: {resolvedDataDir || '保存后生成'}</p>
           <p>Skills 目录: {resolvedSkillsDir || '保存后生成'}</p>
         </div>
-
-        <SettingField icon={<Globe size={18} />} label="Base URL" value={baseUrl} onChange={setBaseUrl} placeholder="https://api.siliconflow.cn/v1" />
-        <SettingField icon={<Cpu size={18} />} label="Model" value={model} onChange={setModel} placeholder="Qwen/Qwen3-8B" />
-        <SettingField icon={<Key size={18} />} label="API Key" value={apiKey} onChange={setApiKey} placeholder="sk-..." type="password" />
 
         {message && !message.includes('Wakapi') && !message.includes('Gitea') && (
           <motion.div
@@ -188,7 +181,7 @@ export function SettingsPanel() {
           disabled={loading}
           className="w-full bg-black hover:bg-[#1D1D1F] disabled:bg-[#86868B] text-white font-medium py-4 rounded-xl transition-all disabled:cursor-not-allowed"
         >
-          {loading ? '保存中...' : '保存 AI 配置'}
+          {loading ? '保存中...' : '保存工作目录'}
         </button>
       </div>
 
