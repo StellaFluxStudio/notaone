@@ -5,3 +5,4 @@ pub mod files;
 pub mod scheduler;
 pub mod wakapi;
 pub mod gitea;
+pub mod notes;

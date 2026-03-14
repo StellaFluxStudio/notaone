@@ -1,14 +1,15 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-use serde::Serialize;
-use tauri::State;
 use crate::state::AppState;
 use crate::workspace::skills_dir;
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use tauri::State;
 
 // ── Default skill content (embedded at compile time) ─────────────────────────
 
 const TODO_MANAGER_SKILL: &str = include_str!("../../skills-default/todo-manager/SKILL.md");
 const PROFILE_SKILL: &str = include_str!("../../skills-default/profile/SKILL.md");
+const NOTE_MANAGER_SKILL: &str = include_str!("../../skills-default/note-manager/SKILL.md");
 const SUPPORTED_TOOLS: &[&str] = &[
     "todo_create",
     "todo_list",
@@ -18,6 +19,13 @@ const SUPPORTED_TOOLS: &[&str] = &[
     "file_read",
     "file_write",
     "file_append",
+    "create_folder",
+    "list_folders",
+    "create_note",
+    "list_notes",
+    "get_note",
+    "update_note",
+    "delete_note",
 ];
 
 /// Write built-in skills into the workspace if they don't exist yet.
@@ -27,6 +35,7 @@ pub fn ensure_default_skills(workspace: &Path) {
     let defaults = [
         ("todo-manager", TODO_MANAGER_SKILL),
         ("profile", PROFILE_SKILL),
+        ("note-manager", NOTE_MANAGER_SKILL),
     ];
 
     for (name, content) in defaults {
@@ -61,7 +70,9 @@ fn parse_frontmatter_value(frontmatter: &str, key: &str) -> Option<String> {
     frontmatter.lines().find_map(|line| {
         let mut parts = line.splitn(2, ':');
         let k = parts.next()?.trim();
-        if k != key { return None; }
+        if k != key {
+            return None;
+        }
         let raw = parts.next()?.trim();
         Some(raw.trim_matches('"').trim_matches('\'').to_string())
     })
@@ -99,10 +110,14 @@ pub fn parse_skill_markdown(content: &str, fallback_name: &str) -> SkillItem {
         if let Some(end) = content[4..].find("\n---\n") {
             let frontmatter = &content[4..(4 + end)];
             if let Some(v) = parse_frontmatter_value(frontmatter, "name") {
-                if !v.trim().is_empty() { name = v; }
+                if !v.trim().is_empty() {
+                    name = v;
+                }
             }
             if let Some(v) = parse_frontmatter_value(frontmatter, "description") {
-                if !v.trim().is_empty() { description = v; }
+                if !v.trim().is_empty() {
+                    description = v;
+                }
             }
             if let Some(flag) = parse_frontmatter_value(frontmatter, "disable-model-invocation") {
                 disable_model_invocation = flag.eq_ignore_ascii_case("true");
@@ -111,7 +126,13 @@ pub fn parse_skill_markdown(content: &str, fallback_name: &str) -> SkillItem {
         }
     }
 
-    SkillItem { name, description, file_path: String::new(), disable_model_invocation, tools }
+    SkillItem {
+        name,
+        description,
+        file_path: String::new(),
+        disable_model_invocation,
+        tools,
+    }
 }
 
 /// Return the body text (everything after the closing `---`)
@@ -126,20 +147,28 @@ pub fn skill_body(content: &str) -> &str {
 
 fn collect_skill_files(base_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
-    if !base_dir.exists() { return Ok(files); }
-    let entries = fs::read_dir(base_dir)
-        .map_err(|e| format!("读取 skills 目录失败: {}", e))?;
+    if !base_dir.exists() {
+        return Ok(files);
+    }
+    let entries = fs::read_dir(base_dir).map_err(|e| format!("读取 skills 目录失败: {}", e))?;
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         if path.is_file() {
-            let is_md = path.extension().and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("md")).unwrap_or(false);
-            if is_md { files.push(path); }
+            let is_md = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("md"))
+                .unwrap_or(false);
+            if is_md {
+                files.push(path);
+            }
             continue;
         }
         let nested = path.join("SKILL.md");
-        if nested.exists() { files.push(nested); }
+        if nested.exists() {
+            files.push(nested);
+        }
     }
     files.sort();
     Ok(files)
@@ -155,10 +184,11 @@ pub fn list_skills(state: State<'_, AppState>) -> Result<Vec<SkillItem>, String>
 
     let mut skills = Vec::new();
     for file in skill_files {
-        let content = fs::read_to_string(&file)
-            .map_err(|e| format!("读取技能失败: {}", e))?;
-        let fallback_name = file.parent()
-            .and_then(|p| p.file_name()).and_then(|n| n.to_str())
+        let content = fs::read_to_string(&file).map_err(|e| format!("读取技能失败: {}", e))?;
+        let fallback_name = file
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
             .unwrap_or("unknown-skill");
         let mut item = parse_skill_markdown(&content, fallback_name);
         item.file_path = file.to_string_lossy().to_string();
@@ -177,14 +207,15 @@ pub fn save_skill(
     tools: Option<Vec<String>>,
 ) -> Result<(), String> {
     let skill_name = name.trim();
-    if skill_name.is_empty() { return Err("Skill 名称不能为空".to_string()); }
+    if skill_name.is_empty() {
+        return Err("Skill 名称不能为空".to_string());
+    }
     if skill_name.contains('/') || skill_name.contains('\\') {
         return Err("Skill 名称不能包含路径分隔符".to_string());
     }
     let workspace = state.workspace_dir.lock().unwrap().clone();
     let skill_folder = skills_dir(&workspace).join(skill_name);
-    fs::create_dir_all(&skill_folder)
-        .map_err(|e| format!("创建 skill 目录失败: {}", e))?;
+    fs::create_dir_all(&skill_folder).map_err(|e| format!("创建 skill 目录失败: {}", e))?;
 
     let mut normalized_tools = Vec::new();
     for t in tools.unwrap_or_default() {
@@ -227,7 +258,9 @@ pub fn save_skill(
 #[tauri::command]
 pub fn delete_skill(state: State<'_, AppState>, name: String) -> Result<(), String> {
     let skill_name = name.trim();
-    if skill_name.is_empty() { return Err("Skill 名称不能为空".to_string()); }
+    if skill_name.is_empty() {
+        return Err("Skill 名称不能为空".to_string());
+    }
     let workspace = state.workspace_dir.lock().unwrap().clone();
     let skill_folder = skills_dir(&workspace).join(skill_name);
     let flat_file = skills_dir(&workspace).join(format!("{}.md", skill_name));

@@ -10,6 +10,7 @@ use crate::state::AppState;
 use crate::workspace::skills_dir;
 
 const MAX_TOOL_ITERATIONS: usize = 12;
+const FINAL_READY_TOKEN: &str = "FINAL_READY";
 
 #[derive(Serialize, Clone)]
 pub struct ChatRequest {
@@ -427,6 +428,115 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
                 }),
             },
         }),
+        "create_folder" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "create_folder".to_string(),
+                description: "创建笔记文件夹".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string", "description": "文件夹名称" },
+                        "parent_id": { "type": "string", "description": "父文件夹 ID，可选" }
+                    },
+                    "required": ["name"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "list_folders" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "list_folders".to_string(),
+                description: "列出所有笔记文件夹".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "create_note" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "create_note".to_string(),
+                description: "创建一条 Markdown 笔记".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "笔记标题" },
+                        "content": { "type": "string", "description": "Markdown 内容" },
+                        "folder_id": { "type": "string", "description": "文件夹 ID，可选" },
+                        "tags": { "type": "array", "items": { "type": "string" }, "description": "标签列表，可选" }
+                    },
+                    "required": ["title", "content"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "list_notes" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "list_notes".to_string(),
+                description: "列出笔记元数据，可按文件夹过滤".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "folder_id": { "type": "string", "description": "文件夹 ID，可选" }
+                    },
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "get_note" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "get_note".to_string(),
+                description: "获取单条笔记及其内容".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "笔记 ID" }
+                    },
+                    "required": ["id"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "update_note" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "update_note".to_string(),
+                description: "更新笔记的标题、内容、文件夹或标签".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "笔记 ID" },
+                        "title": { "type": "string", "description": "新标题，可选" },
+                        "content": { "type": "string", "description": "新内容，可选" },
+                        "folder_id": { "type": "string", "description": "新文件夹 ID，可选" },
+                        "tags": { "type": "array", "items": { "type": "string" }, "description": "标签列表，可选" }
+                    },
+                    "required": ["id"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "delete_note" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "delete_note".to_string(),
+                description: "删除笔记及其文件".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "笔记 ID" }
+                    },
+                    "required": ["id"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
         _ => None,
     }
 }
@@ -564,6 +674,14 @@ async fn call_chat_stream_final(
     Ok((full_response, full_reasoning))
 }
 
+fn build_tool_follow_up_prompt(draft_response: &str) -> String {
+    format!(
+        "You just drafted the following response for the user:\n\n{}\n\nDo not answer the user normally in this turn. Re-check whether you still need any tool call to fully satisfy the latest user request. If any tool is needed, call it now. Otherwise reply with exactly {}.",
+        draft_response,
+        FINAL_READY_TOKEN
+    )
+}
+
 fn arg_string(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
 }
@@ -590,6 +708,14 @@ fn validate_status(raw: Option<String>) -> Result<String, String> {
         "pending" | "in_progress" | "completed" | "cancelled" => Ok(value),
         _ => Err(format!("非法 status: {}", value)),
     }
+}
+
+fn optional_string_array(args: &Value, key: &str) -> Option<Vec<String>> {
+    args.get(key).and_then(|v| v.as_array()).map(|arr| {
+        arr.iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect()
+    })
 }
 
 async fn execute_tool_call(
@@ -807,6 +933,135 @@ async fn execute_tool_call(
                 "total_bytes": existing.len()
             }))
         }
+        "create_folder" => {
+            let name = arg_string(&args, "name").ok_or_else(|| "create_folder 缺少 name".to_string())?;
+            let parent_id = arg_string(&args, "parent_id");
+
+            let folder = {
+                let db = state.db.lock().unwrap();
+                let id = Uuid::new_v4().to_string();
+                db.create_folder(&id, &name, parent_id.as_deref())
+                    .map_err(|e| e.to_string())?
+            };
+
+            Ok(json!({ "ok": true, "folder": folder }))
+        }
+        "list_folders" => {
+            let folders = {
+                let db = state.db.lock().unwrap();
+                db.list_folders().map_err(|e| e.to_string())?
+            };
+
+            Ok(json!({ "ok": true, "count": folders.len(), "folders": folders }))
+        }
+        "create_note" => {
+            let title = arg_string(&args, "title").ok_or_else(|| "create_note 缺少 title".to_string())?;
+            let content = arg_string(&args, "content").ok_or_else(|| "create_note 缺少 content".to_string())?;
+            let folder_id = arg_string(&args, "folder_id");
+            let tags = optional_string_array(&args, "tags");
+
+            let note = {
+                let id = Uuid::new_v4().to_string();
+                let file_name = format!("{}.md", id);
+                let file_path = format!("notes/{}", file_name);
+
+                let full_path = workspace.join(".pi").join(&file_path);
+                if let Some(parent) = full_path.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("创建目录失败: {}", e))?;
+                }
+                std::fs::write(&full_path, &content)
+                    .map_err(|e| format!("写入笔记文件失败: {}", e))?;
+
+                let db = state.db.lock().unwrap();
+                db.create_note(&id, &title, &file_path, folder_id.as_deref(), tags)
+                    .map_err(|e| e.to_string())?
+            };
+
+            let _ = app.emit("note-changed", json!({ "action": "created", "id": note.id.clone() }));
+            Ok(json!({ "ok": true, "note": note }))
+        }
+        "list_notes" => {
+            let folder_id = arg_string(&args, "folder_id");
+
+            let notes = {
+                let db = state.db.lock().unwrap();
+                db.list_notes(folder_id.as_deref()).map_err(|e| e.to_string())?
+            };
+
+            Ok(json!({ "ok": true, "count": notes.len(), "notes": notes }))
+        }
+        "get_note" => {
+            let id = arg_string(&args, "id").ok_or_else(|| "get_note 缺少 id".to_string())?;
+
+            let note = {
+                let db = state.db.lock().unwrap();
+                db.get_note(&id).map_err(|e| e.to_string())?
+            };
+
+            if let Some(note) = note {
+                let full_path = workspace.join(".pi").join(&note.file_path);
+                let content = std::fs::read_to_string(&full_path)
+                    .map_err(|e| format!("读取笔记文件失败: {}", e))?;
+
+                Ok(json!({ "ok": true, "exists": true, "note": note, "content": content }))
+            } else {
+                Ok(json!({ "ok": true, "exists": false }))
+            }
+        }
+        "update_note" => {
+            let id = arg_string(&args, "id").ok_or_else(|| "update_note 缺少 id".to_string())?;
+            let title = arg_string(&args, "title");
+            let content = arg_string(&args, "content");
+            let folder_id = arg_string(&args, "folder_id");
+            let tags = optional_string_array(&args, "tags");
+
+            if let Some(ref new_content) = content {
+                let note = {
+                    let db = state.db.lock().unwrap();
+                    db.get_note(&id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| "笔记不存在".to_string())?
+                };
+
+                let full_path = workspace.join(".pi").join(&note.file_path);
+                std::fs::write(&full_path, new_content)
+                    .map_err(|e| format!("写入笔记文件失败: {}", e))?;
+            }
+
+            {
+                let db = state.db.lock().unwrap();
+                db.update_note(&id, title.as_deref(), folder_id.as_deref(), tags)
+                    .map_err(|e| e.to_string())?;
+            }
+
+            let _ = app.emit("note-changed", json!({ "action": "updated", "id": id }));
+            Ok(json!({ "ok": true }))
+        }
+        "delete_note" => {
+            let id = arg_string(&args, "id").ok_or_else(|| "delete_note 缺少 id".to_string())?;
+
+            let note = {
+                let db = state.db.lock().unwrap();
+                db.get_note(&id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| "笔记不存在".to_string())?
+            };
+
+            let full_path = workspace.join(".pi").join(&note.file_path);
+            if full_path.exists() {
+                std::fs::remove_file(&full_path)
+                    .map_err(|e| format!("删除笔记文件失败: {}", e))?;
+            }
+
+            {
+                let db = state.db.lock().unwrap();
+                db.delete_note(&id).map_err(|e| e.to_string())?;
+            }
+
+            let _ = app.emit("note-changed", json!({ "action": "deleted", "id": id }));
+            Ok(json!({ "ok": true }))
+        }
         _ => Err(format!("未知工具: {}", name)),
     }
 }
@@ -962,7 +1217,7 @@ pub async fn send_message(
     let mut ready_for_final_answer = false;
 
     for _ in 0..MAX_TOOL_ITERATIONS {
-        let assistant = call_chat_non_stream(
+        let mut assistant = call_chat_non_stream(
             &client,
             &config.base_url,
             &config.api_key,
@@ -972,10 +1227,41 @@ pub async fn send_message(
         )
         .await?;
 
-        let tool_calls = assistant.tool_calls.clone().unwrap_or_default();
+        let mut tool_calls = assistant.tool_calls.clone().unwrap_or_default();
         if tool_calls.is_empty() {
-            ready_for_final_answer = true;
-            break;
+            let draft_response = assistant.content.clone().unwrap_or_default();
+
+            if !draft_response.trim().is_empty() {
+                let mut follow_up_messages = api_messages.clone();
+                follow_up_messages.push(ApiMessage {
+                    role: "system".to_string(),
+                    content: Some(build_tool_follow_up_prompt(&draft_response)),
+                    tool_call_id: None,
+                    tool_calls: None,
+                });
+
+                let follow_up = call_chat_non_stream(
+                    &client,
+                    &config.base_url,
+                    &config.api_key,
+                    &config.model,
+                    &follow_up_messages,
+                    &tools,
+                )
+                .await?;
+
+                let follow_up_tool_calls = follow_up.tool_calls.clone().unwrap_or_default();
+                if !follow_up_tool_calls.is_empty() {
+                    assistant = follow_up;
+                    tool_calls = follow_up_tool_calls;
+                } else {
+                    ready_for_final_answer = true;
+                    break;
+                }
+            } else {
+                ready_for_final_answer = true;
+                break;
+            }
         }
 
         api_messages.push(ApiMessage {

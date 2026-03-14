@@ -181,4 +181,25 @@ export interface RepoStats {
   last_commit_date: string | null
 }
 
-export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron' | 'gitea'
+export interface Note {
+  id: string
+  title: string
+  file_path: string
+  folder_id: string | null
+  tags: string[] | null
+  created_at: string
+  updated_at: string
+  last_accessed_at: string | null
+  last_retrieved_at: string | null
+  access_count: number
+  retrieval_count: number
+}
+
+export interface Folder {
+  id: string
+  name: string
+  parent_id: string | null
+  created_at: string
+}
+
+export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron' | 'gitea' | 'notes'

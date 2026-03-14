@@ -382,7 +382,7 @@ CREATE INDEX idx_session_messages_session ON session_messages(session_id);
 - [x] 实现基础配置界面
   - 配置工作目录
   - 配置 Base URL、Model、API Key
-- [ ] 实现测试连接功能
+- [x] 实现测试连接功能
 - [ ] 实现主题切换
 - [ ] 实现语言设置
 
@@ -663,11 +663,11 @@ pi_agent_rust = { git = "https://github.com/Dicklesworthstone/pi_agent_rust", br
 - 实现任务日志
 
 #### 任务清单
-- [ ] 实现 Cron 调度器
+- [x] 实现 Cron 调度器
 - [ ] 实现脚本执行器
 - [ ] 实现工作空间沙箱
 - [ ] 实现权限白名单
-- [ ] 实现任务日志记录
+- [x] 实现任务日志记录
 - [ ] 实现任务监控和告警
 - [ ] 实现预设任务模板
   - 代码仓库统计

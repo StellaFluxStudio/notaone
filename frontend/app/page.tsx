@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock, GitBranch } from 'lucide-react'
+import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock, GitBranch, BookOpen } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -17,6 +17,7 @@ import { SettingsPanel } from './components/SettingsPanel'
 import { ProfilePanel } from './components/ProfilePanel'
 import { CronPanel } from './components/CronPanel'
 import { GiteaPanel } from './components/GiteaPanel'
+import { NotesPanel } from './components/NotesPanel'
 
 export default function AppLayout() {
   const INACTIVITY_MS = 30 * 60 * 1000
@@ -221,14 +222,12 @@ export default function AppLayout() {
 
       {/* Left nav */}
       <nav className="w-[80px] h-full flex flex-col items-center py-10 border-r border-[#E8E8ED] bg-[#F5F5F7]/80 backdrop-blur-md z-10">
-        <div className="w-12 h-12 rounded-2xl bg-black flex items-center justify-center text-white mb-12 shadow-lg">
-          <Command size={22} className="stroke-2" />
-        </div>
         <div className="flex flex-col gap-8 w-full items-center flex-1">
           <NavItem active={activeView === 'home'}     icon={<LayoutGrid size={22} />} onClick={() => setActiveView('home')} />
           <NavItem active={activeView === 'profile'}  icon={<User size={22} />}       onClick={() => setActiveView('profile')} />
           <NavItem active={activeView === 'skills'}   icon={<Wrench size={22} />}     onClick={() => setActiveView('skills')} />
           <NavItem active={activeView === 'todos'}    icon={<Box size={22} />}         onClick={() => setActiveView('todos')} />
+          <NavItem active={activeView === 'notes'}    icon={<BookOpen size={22} />}   onClick={() => setActiveView('notes')} />
           <NavItem active={activeView === 'sessions'} icon={<MessagesSquare size={22} />} onClick={() => setActiveView('sessions')} />
           <NavItem active={activeView === 'gitea'}    icon={<GitBranch size={22} />}  onClick={() => setActiveView('gitea')} />
           <NavItem active={activeView === 'cron'}     icon={<Clock size={22} />}      onClick={() => setActiveView('cron')} />
@@ -237,16 +236,17 @@ export default function AppLayout() {
       </nav>
 
       {/* Main content area */}
-      <main className="flex-1 h-full overflow-y-auto z-10 px-8 py-10 md:px-16 scrollbar-hide relative transition-all duration-500">
-        {/* Toggle Chat Button */}
-        <div className="absolute top-8 right-8 z-50">
+      <main className={`flex-1 min-w-0 h-full overflow-y-auto z-30 py-10 scrollbar-hide relative transition-[padding] duration-500 ease-out ${isChatOpen ? 'px-8 md:px-10 lg:px-12' : 'px-8 md:px-16 lg:px-24'}`}>
+        {/* Toggle Chat Button (Float when closed) */}
+        {!isChatOpen && (
           <button 
-            onClick={() => setIsChatOpen(!isChatOpen)}
-            className="w-10 h-10 rounded-full bg-white/50 backdrop-blur-md border border-[#E8E8ED] flex items-center justify-center text-[#1D1D1F] shadow-sm hover:bg-white transition-colors"
+            onClick={() => setIsChatOpen(true)}
+            className="fixed top-8 right-8 z-[100] w-12 h-12 rounded-full bg-white/90 backdrop-blur-md border border-black/5 flex items-center justify-center text-black shadow-[0_4px_24px_rgba(0,0,0,0.06)] hover:bg-white hover:scale-105 transition-all group"
+            title="呼出 Stella"
           >
-            {isChatOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+            <Sparkles size={20} className="group-hover:animate-pulse" />
           </button>
-        </div>
+        )}
 
         <motion.div
           key={activeView}
@@ -258,6 +258,7 @@ export default function AppLayout() {
           {activeView === 'home'     && <HomePanel onOpenTodos={() => setActiveView('todos')} isChatOpen={isChatOpen} />}
           {activeView === 'profile'  && <ProfilePanel />}
           {activeView === 'todos'    && <TodosPanel />}
+          {activeView === 'notes'    && <NotesPanel />}
           {activeView === 'sessions' && (
             <SessionsPanel
               currentSessionId={currentSessionId}
@@ -276,12 +277,12 @@ export default function AppLayout() {
         {isChatOpen && (
           <motion.aside
             initial={{ width: 0, opacity: 0 }}
-            animate={{ width: 380, opacity: 1 }}
+            animate={{ width: 404, opacity: 1 }}
             exit={{ width: 0, opacity: 0 }}
-            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-            className="py-6 pr-6 z-20 flex-shrink-0 origin-right"
+            transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
+            className="py-6 flex-shrink-0 z-20 overflow-visible relative"
           >
-            <div className="apple-glass w-full h-full rounded-[2rem] flex flex-col overflow-hidden w-[380px]">
+            <div className="apple-glass w-[380px] h-full rounded-[2rem] flex flex-col overflow-hidden pointer-events-auto border border-black/5 bg-white/60 backdrop-blur-xl shadow-sm">
           {/* Header */}
           <div className="px-6 py-6 pb-4 border-b border-black/5">
             <div className="flex items-center gap-3 mb-2">
@@ -300,6 +301,13 @@ export default function AppLayout() {
                 title="新建会话"
               >
                 <Plus size={14} />
+              </button>
+              <button
+                onClick={() => setIsChatOpen(false)}
+                className="w-8 h-8 rounded-full border border-[#E8E8ED] bg-[#F5F5F7] text-[#86868B] hover:text-black hover:border-black/20 transition-colors flex items-center justify-center shrink-0"
+                title="收起边栏"
+              >
+                <PanelRightClose size={14} />
               </button>
             </div>
             {currentSessionId && (

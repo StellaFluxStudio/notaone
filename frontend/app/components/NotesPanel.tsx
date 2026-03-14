@@ -1,0 +1,325 @@
+import { useCallback, useEffect, useState } from 'react'
+import { FolderOpen, FileText, Tag, Clock, TrendingUp, ChevronRight, ChevronDown, X } from 'lucide-react'
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { Note, Folder } from '../types'
+
+type NoteDetail = {
+  note: Note
+  content: string
+}
+
+export function NotesPanel() {
+  const [folders, setFolders] = useState<Folder[]>([])
+  const [notes, setNotes] = useState<Note[]>([])
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null)
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set())
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
+  const [selectedNote, setSelectedNote] = useState<NoteDetail | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+
+  const loadFolders = useCallback(async () => {
+    try {
+      const data = await invoke<Folder[]>('list_folders')
+      setFolders(data)
+    } catch (error) {
+      console.error('加载文件夹失败:', error)
+    }
+  }, [])
+
+  const loadNotes = useCallback(async (folderId: string | null) => {
+    try {
+      const data = await invoke<Note[]>('list_notes', { folderId })
+      setNotes(data)
+    } catch (error) {
+      console.error('加载笔记失败:', error)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadFolders()
+    loadNotes(null)
+  }, [loadFolders, loadNotes])
+
+  useEffect(() => {
+    let unlisten: null | (() => void) = null
+
+    listen('note-changed', async () => {
+      await Promise.all([loadFolders(), loadNotes(selectedFolder)])
+      if (selectedNoteId) {
+        try {
+          const data = await invoke<[Note, string] | null>('get_note', { id: selectedNoteId })
+          if (data) {
+            setSelectedNote({ note: data[0], content: data[1] })
+          } else {
+            setSelectedNote(null)
+            setSelectedNoteId(null)
+          }
+        } catch (error) {
+          console.error('刷新笔记详情失败:', error)
+        }
+      }
+    }).then(fn => {
+      unlisten = fn
+    })
+
+    return () => {
+      if (unlisten) unlisten()
+    }
+  }, [loadFolders, loadNotes, selectedFolder, selectedNoteId])
+
+  const toggleFolder = (folderId: string) => {
+    setExpandedFolders(prev => {
+      const next = new Set(prev)
+      if (next.has(folderId)) next.delete(folderId)
+      else next.add(folderId)
+      return next
+    })
+  }
+
+  const selectFolder = (folderId: string | null) => {
+    setSelectedFolder(folderId)
+    setSelectedNoteId(null)
+    setSelectedNote(null)
+    loadNotes(folderId)
+  }
+
+  const openNote = async (noteId: string) => {
+    setSelectedNoteId(noteId)
+    setDetailLoading(true)
+    try {
+      const data = await invoke<[Note, string] | null>('get_note', { id: noteId })
+      if (data) {
+        setSelectedNote({ note: data[0], content: data[1] })
+      } else {
+        setSelectedNote(null)
+        setSelectedNoteId(null)
+      }
+    } catch (error) {
+      console.error('加载笔记详情失败:', error)
+      setSelectedNote(null)
+    } finally {
+      setDetailLoading(false)
+    }
+  }
+
+  const calculateWeight = (note: Note): number => {
+    if (!note.last_accessed_at) return 0.3
+    const lastAccess = new Date(note.last_accessed_at).getTime()
+    const now = Date.now()
+    const days = (now - lastAccess) / (1000 * 60 * 60 * 24)
+    const timeDecay = 1 / (1 + days / 30)
+    const accessFreq = Math.log(1 + note.access_count)
+    return timeDecay * accessFreq
+  }
+
+  const rootFolders = folders.filter(f => !f.parent_id)
+  const getSubfolders = (parentId: string) => folders.filter(f => f.parent_id === parentId)
+
+  const FolderItem = ({ folder, level = 0 }: { folder: Folder; level?: number }) => {
+    const subfolders = getSubfolders(folder.id)
+    const hasChildren = subfolders.length > 0
+    const isExpanded = expandedFolders.has(folder.id)
+    const isSelected = selectedFolder === folder.id
+
+    return (
+      <div className="mb-0.5">
+        <div
+          onClick={() => selectFolder(folder.id)}
+          className={`flex items-center gap-2 px-3 py-2.5 rounded-xl cursor-pointer transition-all ${
+            isSelected ? 'bg-black text-white shadow-md' : 'text-[#86868B] hover:bg-black/5 hover:text-[#1D1D1F]'
+          }`}
+          style={{ paddingLeft: `${level * 12 + 12}px` }}
+        >
+          {hasChildren && (
+            <button onClick={(e) => { e.stopPropagation(); toggleFolder(folder.id) }} className={`p-0.5 rounded-md transition-colors ${isSelected ? 'hover:bg-white/20' : 'hover:bg-black/10'}`}>
+              {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+          )}
+          {!hasChildren && <span className="w-4" />}
+          <FolderOpen size={16} className={isSelected ? 'opacity-100' : 'opacity-70'} />
+          <span className="text-sm font-medium flex-1 truncate">{folder.name}</span>
+        </div>
+        {hasChildren && isExpanded && (
+          <div className="mt-0.5">
+            {subfolders.map(sub => (
+              <FolderItem key={sub.id} folder={sub} level={level + 1} />
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto h-full flex gap-6 lg:gap-8">
+      {/* 左侧：文件夹树 */}
+      <div className="w-52 lg:w-60 flex-shrink-0 flex flex-col h-full pt-2">
+        <div className="px-2 mb-6">
+          <h2 className="text-[11px] font-bold tracking-[0.2em] text-[#86868B] uppercase mb-4">Categories</h2>
+          <div
+            onClick={() => selectFolder(null)}
+            className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all ${
+              selectedFolder === null ? 'bg-black text-white shadow-md' : 'text-[#1D1D1F] hover:bg-black/5'
+            }`}
+          >
+            <FileText size={16} />
+            <span className="text-sm font-medium">All Notes</span>
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto px-2 space-y-0.5 pb-20">
+          {rootFolders.map(folder => (
+            <FolderItem key={folder.id} folder={folder} />
+          ))}
+        </div>
+      </div>
+
+      {/* 右侧：笔记列表 */}
+      <div className="flex-1 overflow-y-auto min-w-0 pr-4 pb-20 pt-2">
+        <div className="mb-8 pl-1">
+          <h1 className="text-4xl font-serif font-medium tracking-tight mb-3">知识库</h1>
+          <p className="text-[13px] text-[#86868B] font-medium">共 {notes.length} 条笔记</p>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          {notes.map(note => {
+            const weight = calculateWeight(note)
+            const isActive = selectedNoteId === note.id
+            return (
+              <div
+                key={note.id}
+                onClick={() => openNote(note.id)}
+                className={`group flex items-start sm:items-center p-4 rounded-[1rem] cursor-pointer transition-all duration-200 border ${
+                  isActive 
+                    ? 'bg-black text-white border-black shadow-md' 
+                    : 'bg-white border-[#E8E8ED]/80 hover:border-black/20 hover:shadow-sm text-[#1D1D1F]'
+                }`}
+              >
+                {/* Left Icon */}
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 mr-4 mt-0.5 sm:mt-0 transition-colors ${
+                  isActive ? 'bg-white/20 text-white' : 'bg-[#F5F5F7] text-[#86868B] group-hover:text-black group-hover:bg-[#E8E8ED]/50'
+                }`}>
+                  <FileText size={18} />
+                </div>
+                
+                {/* Middle Content */}
+                <div className="flex flex-col min-w-0 flex-1 justify-center py-1">
+                  <h3 className={`font-medium text-[15px] truncate mb-2 ${isActive ? 'text-white' : 'text-[#1D1D1F]'}`}>
+                    {note.title}
+                  </h3>
+                  
+                  <div className="flex items-center flex-wrap gap-2.5">
+                    {/* Tags */}
+                    {note.tags && note.tags.length > 0 && (
+                      <div className="flex items-center gap-1.5 shrink-0 mr-1">
+                        {note.tags.map((tag, idx) => (
+                          <span key={idx} className={`text-[10px] uppercase font-medium px-2 py-0.5 rounded transition-colors ${
+                            isActive ? 'bg-white/10 text-white/80' : 'bg-[#E8E8ED]/70 text-[#86868B] group-hover:bg-[#E8E8ED]'
+                          }`}>
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    
+                    {/* Meta details */}
+                    <div className={`flex items-center gap-1 text-[11px] font-medium tracking-wide ${isActive ? 'text-white/60' : 'text-[#86868B]/80'}`}>
+                      <Clock size={11} strokeWidth={2.5} />
+                      <span className="mt-[1px]">{new Date(note.updated_at).toLocaleDateString('zh-CN')}</span>
+                    </div>
+                    {note.access_count > 0 && (
+                      <span className={`text-[11px] font-medium tracking-wide ${isActive ? 'text-white/60' : 'text-[#86868B]/80'}`}>
+                        · {note.access_count} 次阅读
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Value */}
+                <div className="ml-4 pl-4 border-l border-black/5 shrink-0 hidden sm:flex flex-col items-end">
+                  <span className={`text-[10px] uppercase tracking-wider mb-0.5 ${isActive ? 'text-white/50' : 'text-[#86868B]'}`}>热度</span>
+                  <div className={`flex items-center gap-1 text-[14px] font-semibold ${isActive ? 'text-white' : 'text-[#1D1D1F]'}`}>
+                    <TrendingUp size={14} />
+                    <span>{(weight * 100).toFixed(0)}</span>
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {notes.length === 0 && (
+          <div className="w-full flex flex-col h-[400px] items-center justify-center border-2 border-dashed border-[#E8E8ED] rounded-[2rem] text-[#86868B] mt-4">
+            <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center shadow-sm mb-4 border border-[#E8E8ED]">
+              <FileText size={24} className="text-[#86868B]" />
+            </div>
+            <p className="font-medium text-[15px] text-[#1D1D1F]">暂无笔记</p>
+            <p className="text-[13px] mt-1">对 Stella 说 &ldquo;帮我记录笔记&rdquo; 开始使用</p>
+          </div>
+        )}
+      </div>
+
+      {selectedNoteId && (
+        <div className="fixed inset-0 z-[60] bg-black/30 backdrop-blur-sm flex justify-center items-center p-4 sm:p-8">
+          <div className="w-full max-w-4xl h-full max-h-[90vh] bg-[#F5F5F7] rounded-2xl border border-black/5 shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-5 border-b border-black/5 flex items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs uppercase tracking-[0.2em] text-[#86868B] mb-2">笔记详情</p>
+                <h2 className="text-3xl font-serif font-medium break-words">
+                  {selectedNote?.note.title ?? '加载中...'}
+                </h2>
+                {selectedNote && (
+                  <p className="text-sm text-[#86868B] mt-2">
+                    更新于 {new Date(selectedNote.note.updated_at).toLocaleString('zh-CN')}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedNoteId(null)
+                  setSelectedNote(null)
+                }}
+                className="w-10 h-10 rounded-full border border-black/10 bg-white flex shrink-0 items-center justify-center hover:border-black/20 transition-colors"
+                title="关闭"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-6 py-8 md:px-10">
+              {detailLoading && !selectedNote ? (
+                <div className="apple-card p-8 text-[#86868B] text-sm text-center">正在加载笔记内容...</div>
+              ) : selectedNote ? (
+                <div className="space-y-6 max-w-3xl mx-auto">
+                  {selectedNote.note.tags && selectedNote.note.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {selectedNote.note.tags.map(tag => (
+                        <span key={tag} className="px-3 py-1 text-xs rounded-full bg-black text-white/90 flex items-center gap-1.5">
+                          <Tag size={12} />
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="apple-card p-8 bg-white/50">
+                    <article className="prose prose-sm md:prose-base max-w-none prose-headings:font-serif prose-headings:font-medium prose-a:text-blue-600">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {selectedNote.content}
+                      </ReactMarkdown>
+                    </article>
+                  </div>
+                </div>
+              ) : (
+                <div className="apple-card p-8 text-[#86868B] text-sm text-center">这条笔记不存在或加载失败。</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

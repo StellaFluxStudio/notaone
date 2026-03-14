@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Result, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -43,9 +43,9 @@ pub struct TodoItem {
     pub id: String,
     pub title: String,
     pub description: Option<String>,
-    pub status: String,    // pending | in_progress | completed | cancelled
-    pub priority: String,  // low | medium | high
-    pub scope: String,     // short_term | long_term
+    pub status: String,   // pending | in_progress | completed | cancelled
+    pub priority: String, // low | medium | high
+    pub scope: String,    // short_term | long_term
     pub due_date: Option<String>,
     pub parent_id: Option<String>,
     pub weight: i64,
@@ -63,10 +63,10 @@ pub struct ScheduledTask {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
-    pub task_type: String,  // auto_title_sessions, custom, etc.
+    pub task_type: String, // auto_title_sessions, custom, etc.
     pub cron_expression: String,
     pub enabled: bool,
-    pub config: Option<String>,  // JSON config for task-specific params
+    pub config: Option<String>, // JSON config for task-specific params
     pub last_run: Option<String>,
     pub next_run: Option<String>,
     pub created_at: String,
@@ -77,11 +77,34 @@ pub struct ScheduledTask {
 pub struct TaskExecutionLog {
     pub id: i64,
     pub task_id: String,
-    pub status: String,  // success, failed, running
+    pub status: String, // success, failed, running
     pub output: Option<String>,
     pub error: Option<String>,
     pub duration_ms: Option<i64>,
     pub executed_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Note {
+    pub id: String,
+    pub title: String,
+    pub file_path: String, // 相对路径，如 "notes/idea.md"
+    pub folder_id: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_accessed_at: Option<String>,
+    pub last_retrieved_at: Option<String>,
+    pub access_count: i64,
+    pub retrieval_count: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+    pub created_at: String,
 }
 
 pub struct Database {
@@ -100,7 +123,7 @@ impl Database {
 
     fn init_tables(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        
+
         conn.execute(
             "CREATE TABLE IF NOT EXISTS app_config (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -135,12 +158,9 @@ impl Database {
             )",
             [],
         )?;
-        
+
         // Add seq column if it doesn't exist (migration)
-        let _ = conn.execute(
-            "ALTER TABLE chat_messages ADD COLUMN seq INTEGER",
-            [],
-        );
+        let _ = conn.execute("ALTER TABLE chat_messages ADD COLUMN seq INTEGER", []);
 
         conn.execute(
             "CREATE TABLE IF NOT EXISTS todos (
@@ -162,44 +182,26 @@ impl Database {
             "ALTER TABLE todos ADD COLUMN scope TEXT NOT NULL DEFAULT 'short_term'",
             [],
         );
-        
+
         // Migrate: add parent_id column for subtasks
-        let _ = conn.execute(
-            "ALTER TABLE todos ADD COLUMN parent_id TEXT",
-            [],
-        );
-        
+        let _ = conn.execute("ALTER TABLE todos ADD COLUMN parent_id TEXT", []);
+
         // Migrate: add weight column for progress calculation
         let _ = conn.execute(
             "ALTER TABLE todos ADD COLUMN weight INTEGER NOT NULL DEFAULT 1",
             [],
         );
-        
+
         // Migrate: add tags column
-        let _ = conn.execute(
-            "ALTER TABLE todos ADD COLUMN tags TEXT",
-            [],
-        );
+        let _ = conn.execute("ALTER TABLE todos ADD COLUMN tags TEXT", []);
 
         // Migrate: add Wakapi configuration columns
-        let _ = conn.execute(
-            "ALTER TABLE app_config ADD COLUMN wakapi_url TEXT",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE app_config ADD COLUMN wakapi_api_key TEXT",
-            [],
-        );
+        let _ = conn.execute("ALTER TABLE app_config ADD COLUMN wakapi_url TEXT", []);
+        let _ = conn.execute("ALTER TABLE app_config ADD COLUMN wakapi_api_key TEXT", []);
 
         // Migrate: add Gitea configuration columns
-        let _ = conn.execute(
-            "ALTER TABLE app_config ADD COLUMN gitea_url TEXT",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE app_config ADD COLUMN gitea_token TEXT",
-            [],
-        );
+        let _ = conn.execute("ALTER TABLE app_config ADD COLUMN gitea_url TEXT", []);
+        let _ = conn.execute("ALTER TABLE app_config ADD COLUMN gitea_token TEXT", []);
 
         // Create scheduled_tasks table
         conn.execute(
@@ -233,6 +235,45 @@ impl Database {
             )",
             [],
         )?;
+
+        // Create folders table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                parent_id TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (parent_id) REFERENCES folders(id)
+            )",
+            [],
+        )?;
+
+        // Create notes table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS notes (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                folder_id TEXT,
+                tags TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (folder_id) REFERENCES folders(id)
+            )",
+            [],
+        )?;
+
+        // Migrate: add usage tracking columns
+        let _ = conn.execute("ALTER TABLE notes ADD COLUMN last_accessed_at TEXT", []);
+        let _ = conn.execute("ALTER TABLE notes ADD COLUMN last_retrieved_at TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE notes ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE notes ADD COLUMN retrieval_count INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
 
         Ok(())
     }
@@ -281,7 +322,11 @@ impl Database {
         .optional()
     }
 
-    pub fn update_wakapi_config(&self, wakapi_url: Option<&str>, wakapi_api_key: Option<&str>) -> Result<()> {
+    pub fn update_wakapi_config(
+        &self,
+        wakapi_url: Option<&str>,
+        wakapi_api_key: Option<&str>,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
@@ -299,7 +344,11 @@ impl Database {
         Ok(())
     }
 
-    pub fn update_gitea_config(&self, gitea_url: Option<&str>, gitea_token: Option<&str>) -> Result<()> {
+    pub fn update_gitea_config(
+        &self,
+        gitea_url: Option<&str>,
+        gitea_token: Option<&str>,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
 
@@ -353,30 +402,39 @@ impl Database {
 
     pub fn list_sessions(&self) -> Result<Vec<ChatSession>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, title, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC")?;
-        
-        let sessions = stmt.query_map([], |row| {
-            Ok(ChatSession {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                created_at: row.get(2)?,
-                updated_at: row.get(3)?,
-            })
-        })?
-        .collect::<Result<Vec<_>>>()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC",
+        )?;
+
+        let sessions = stmt
+            .query_map([], |row| {
+                Ok(ChatSession {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    created_at: row.get(2)?,
+                    updated_at: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
 
         Ok(sessions)
     }
 
-    pub fn save_message(&self, id: &str, session_id: &str, role: &str, content: &str) -> Result<ChatMessage> {
+    pub fn save_message(
+        &self,
+        id: &str,
+        session_id: &str,
+        role: &str,
+        content: &str,
+    ) -> Result<ChatMessage> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
-        
+
         // Get next sequence number for this session
         let seq: i64 = conn.query_row(
             "SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_messages WHERE session_id = ?1",
             [session_id],
-            |row| row.get(0)
+            |row| row.get(0),
         )?;
 
         conn.execute(
@@ -396,17 +454,18 @@ impl Database {
     pub fn get_messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT id, session_id, role, content, created_at FROM chat_messages WHERE session_id = ?1 ORDER BY seq ASC, created_at ASC")?;
-        
-        let messages = stmt.query_map([session_id], |row| {
-            Ok(ChatMessage {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                role: row.get(2)?,
-                content: row.get(3)?,
-                created_at: row.get(4)?,
-            })
-        })?
-        .collect::<Result<Vec<_>>>()?;
+
+        let messages = stmt
+            .query_map([session_id], |row| {
+                Ok(ChatMessage {
+                    id: row.get(0)?,
+                    session_id: row.get(1)?,
+                    role: row.get(2)?,
+                    content: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
 
         Ok(messages)
     }
@@ -425,8 +484,10 @@ impl Database {
     ) -> Result<TodoItem> {
         let conn = self.conn.lock().unwrap();
         let now = chrono::Utc::now().to_rfc3339();
-        
-        let tags_json = tags.as_ref().map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".to_string()));
+
+        let tags_json = tags
+            .as_ref()
+            .map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".to_string()));
 
         conn.execute(
             "INSERT INTO todos (id, title, description, status, priority, scope, due_date, parent_id, weight, tags, created_at, updated_at) \
@@ -453,29 +514,27 @@ impl Database {
     }
 
     fn calculate_progress(&self, conn: &Connection, parent_id: &str) -> Result<f64> {
-        let mut stmt = conn.prepare(
-            "SELECT status, weight FROM todos WHERE parent_id = ?1"
-        )?;
-        
-        let subtasks: Vec<(String, i64)> = stmt.query_map([parent_id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect::<Result<Vec<_>>>()?;
-        
+        let mut stmt = conn.prepare("SELECT status, weight FROM todos WHERE parent_id = ?1")?;
+
+        let subtasks: Vec<(String, i64)> = stmt
+            .query_map([parent_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>>>()?;
+
         if subtasks.is_empty() {
             return Ok(0.0);
         }
-        
+
         let total_weight: i64 = subtasks.iter().map(|(_, w)| w).sum();
         if total_weight == 0 {
             return Ok(0.0);
         }
-        
-        let completed_weight: i64 = subtasks.iter()
+
+        let completed_weight: i64 = subtasks
+            .iter()
             .filter(|(status, _)| status == "completed")
             .map(|(_, w)| w)
             .sum();
-        
+
         Ok((completed_weight as f64 / total_weight as f64) * 100.0)
     }
 
@@ -521,7 +580,7 @@ impl Database {
                 let parent_id: Option<String> = row.get(7)?;
                 let tags_json: Option<String> = row.get(9)?;
                 let tags = tags_json.and_then(|s| serde_json::from_str(&s).ok());
-                
+
                 Ok(TodoItem {
                     id: id.clone(),
                     title: row.get(1)?,
@@ -583,7 +642,7 @@ impl Database {
         let current = stmt.query_row([id], |row| {
             let tags_json: Option<String> = row.get(9)?;
             let tags = tags_json.and_then(|s| serde_json::from_str(&s).ok());
-            
+
             Ok(TodoItem {
                 id: row.get(0)?,
                 title: row.get(1)?,
@@ -608,7 +667,9 @@ impl Database {
         let new_scope = scope.unwrap_or(&current.scope);
         let new_due_date = due_date.or(current.due_date.as_deref());
         let new_tags = tags.or(current.tags.clone());
-        let new_tags_json = new_tags.as_ref().map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".to_string()));
+        let new_tags_json = new_tags
+            .as_ref()
+            .map(|t| serde_json::to_string(t).unwrap_or_else(|_| "[]".to_string()));
 
         conn.execute(
             "UPDATE todos SET title = ?1, description = ?2, priority = ?3, scope = ?4, due_date = ?5, tags = ?6, updated_at = ?7 WHERE id = ?8",
@@ -686,22 +747,23 @@ impl Database {
              FROM scheduled_tasks ORDER BY created_at DESC"
         )?;
 
-        let tasks = stmt.query_map([], |row| {
-            Ok(ScheduledTask {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                description: row.get(2)?,
-                task_type: row.get(3)?,
-                cron_expression: row.get(4)?,
-                enabled: row.get::<_, i32>(5)? != 0,
-                config: row.get(6)?,
-                last_run: row.get(7)?,
-                next_run: row.get(8)?,
-                created_at: row.get(9)?,
-                updated_at: row.get(10)?,
-            })
-        })?
-        .collect::<Result<Vec<_>>>()?;
+        let tasks = stmt
+            .query_map([], |row| {
+                Ok(ScheduledTask {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    task_type: row.get(3)?,
+                    cron_expression: row.get(4)?,
+                    enabled: row.get::<_, i32>(5)? != 0,
+                    config: row.get(6)?,
+                    last_run: row.get(7)?,
+                    next_run: row.get(8)?,
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
 
         Ok(tasks)
     }
@@ -744,9 +806,9 @@ impl Database {
         let now = chrono::Utc::now().to_rfc3339();
 
         // Fetch current values
-        let current = self.get_scheduled_task(id)?.ok_or_else(|| {
-            rusqlite::Error::QueryReturnedNoRows
-        })?;
+        let current = self
+            .get_scheduled_task(id)?
+            .ok_or_else(|| rusqlite::Error::QueryReturnedNoRows)?;
 
         let new_name = name.unwrap_or(&current.name);
         let new_description = description.or(current.description.as_deref());
@@ -768,7 +830,12 @@ impl Database {
         Ok(())
     }
 
-    pub fn update_task_run_time(&self, id: &str, last_run: &str, next_run: Option<&str>) -> Result<()> {
+    pub fn update_task_run_time(
+        &self,
+        id: &str,
+        last_run: &str,
+        next_run: Option<&str>,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "UPDATE scheduled_tasks SET last_run = ?1, next_run = ?2 WHERE id = ?3",
@@ -797,25 +864,30 @@ impl Database {
         Ok(conn.last_insert_rowid())
     }
 
-    pub fn get_task_execution_logs(&self, task_id: &str, limit: usize) -> Result<Vec<TaskExecutionLog>> {
+    pub fn get_task_execution_logs(
+        &self,
+        task_id: &str,
+        limit: usize,
+    ) -> Result<Vec<TaskExecutionLog>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, task_id, status, output, error, duration_ms, executed_at \
-             FROM task_execution_logs WHERE task_id = ?1 ORDER BY executed_at DESC LIMIT ?2"
+             FROM task_execution_logs WHERE task_id = ?1 ORDER BY executed_at DESC LIMIT ?2",
         )?;
 
-        let logs = stmt.query_map(rusqlite::params![task_id, limit as i64], |row| {
-            Ok(TaskExecutionLog {
-                id: row.get(0)?,
-                task_id: row.get(1)?,
-                status: row.get(2)?,
-                output: row.get(3)?,
-                error: row.get(4)?,
-                duration_ms: row.get(5)?,
-                executed_at: row.get(6)?,
-            })
-        })?
-        .collect::<Result<Vec<_>>>()?;
+        let logs = stmt
+            .query_map(rusqlite::params![task_id, limit as i64], |row| {
+                Ok(TaskExecutionLog {
+                    id: row.get(0)?,
+                    task_id: row.get(1)?,
+                    status: row.get(2)?,
+                    output: row.get(3)?,
+                    error: row.get(4)?,
+                    duration_ms: row.get(5)?,
+                    executed_at: row.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
 
         Ok(logs)
     }
@@ -837,5 +909,243 @@ impl Database {
         conn.execute("DELETE FROM chat_messages WHERE session_id = ?1", [id])?;
         conn.execute("DELETE FROM chat_sessions WHERE id = ?1", [id])?;
         Ok(())
+    }
+
+    // ── Notes & Folders ───────────────────────────────────────────────────────
+
+    pub fn create_folder(&self, id: &str, name: &str, parent_id: Option<&str>) -> Result<Folder> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO folders (id, name, parent_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![id, name, parent_id, &now],
+        )?;
+
+        Ok(Folder {
+            id: id.to_string(),
+            name: name.to_string(),
+            parent_id: parent_id.map(|s| s.to_string()),
+            created_at: now,
+        })
+    }
+
+    pub fn list_folders(&self) -> Result<Vec<Folder>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT id, name, parent_id, created_at FROM folders ORDER BY created_at")?;
+
+        let folders = stmt
+            .query_map([], |row| {
+                Ok(Folder {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    parent_id: row.get(2)?,
+                    created_at: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(folders)
+    }
+
+    pub fn create_note(
+        &self,
+        id: &str,
+        title: &str,
+        file_path: &str,
+        folder_id: Option<&str>,
+        tags: Option<Vec<String>>,
+    ) -> Result<Note> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        let tags_json = tags.as_ref().map(|t| serde_json::to_string(t).unwrap());
+
+        conn.execute(
+            "INSERT INTO notes (id, title, file_path, folder_id, tags, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![id, title, file_path, folder_id, tags_json, &now, &now],
+        )?;
+
+        Ok(Note {
+            id: id.to_string(),
+            title: title.to_string(),
+            file_path: file_path.to_string(),
+            folder_id: folder_id.map(|s| s.to_string()),
+            tags,
+            created_at: now.clone(),
+            updated_at: now,
+            last_accessed_at: None,
+            last_retrieved_at: None,
+            access_count: 0,
+            retrieval_count: 0,
+        })
+    }
+
+    pub fn list_notes(&self, folder_id: Option<&str>) -> Result<Vec<Note>> {
+        let conn = self.conn.lock().unwrap();
+
+        let (query, params): (String, Vec<String>) = if let Some(fid) = folder_id {
+            (
+                "SELECT id, title, file_path, folder_id, tags, created_at, updated_at, \
+                 last_accessed_at, last_retrieved_at, access_count, retrieval_count \
+                 FROM notes WHERE folder_id = ?1 ORDER BY updated_at DESC"
+                    .to_string(),
+                vec![fid.to_string()],
+            )
+        } else {
+            (
+                "SELECT id, title, file_path, folder_id, tags, created_at, updated_at, \
+                 last_accessed_at, last_retrieved_at, access_count, retrieval_count \
+                 FROM notes ORDER BY updated_at DESC"
+                    .to_string(),
+                vec![],
+            )
+        };
+
+        let mut stmt = conn.prepare(&query)?;
+        let notes = stmt
+            .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                let tags_json: Option<String> = row.get(4)?;
+                let tags = tags_json.and_then(|s| serde_json::from_str(&s).ok());
+
+                Ok(Note {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    file_path: row.get(2)?,
+                    folder_id: row.get(3)?,
+                    tags,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    last_accessed_at: row.get(7)?,
+                    last_retrieved_at: row.get(8)?,
+                    access_count: row.get(9)?,
+                    retrieval_count: row.get(10)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(notes)
+    }
+
+    pub fn get_note(&self, id: &str) -> Result<Option<Note>> {
+        let conn = self.conn.lock().unwrap();
+
+        // Query note with all fields
+        let note = conn
+            .query_row(
+                "SELECT id, title, file_path, folder_id, tags, created_at, updated_at, \
+             last_accessed_at, last_retrieved_at, access_count, retrieval_count \
+             FROM notes WHERE id = ?1",
+                [id],
+                |row| {
+                    let tags_json: Option<String> = row.get(4)?;
+                    let tags = tags_json.and_then(|s| serde_json::from_str(&s).ok());
+
+                    Ok(Note {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        file_path: row.get(2)?,
+                        folder_id: row.get(3)?,
+                        tags,
+                        created_at: row.get(5)?,
+                        updated_at: row.get(6)?,
+                        last_accessed_at: row.get(7)?,
+                        last_retrieved_at: row.get(8)?,
+                        access_count: row.get(9)?,
+                        retrieval_count: row.get(10)?,
+                    })
+                },
+            )
+            .optional()?;
+
+        // Update access statistics
+        if note.is_some() {
+            let now = chrono::Utc::now().to_rfc3339();
+            conn.execute(
+                "UPDATE notes SET last_accessed_at = ?1, access_count = access_count + 1 WHERE id = ?2",
+                [&now, id],
+            )?;
+        }
+
+        Ok(note)
+    }
+
+    pub fn update_note(
+        &self,
+        id: &str,
+        title: Option<&str>,
+        folder_id: Option<&str>,
+        tags: Option<Vec<String>>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        if let Some(t) = title {
+            conn.execute(
+                "UPDATE notes SET title = ?1, updated_at = ?2 WHERE id = ?3",
+                [t, &now, id],
+            )?;
+        }
+
+        if let Some(fid) = folder_id {
+            conn.execute(
+                "UPDATE notes SET folder_id = ?1, updated_at = ?2 WHERE id = ?3",
+                [fid, &now, id],
+            )?;
+        }
+
+        if let Some(t) = tags {
+            let tags_json = serde_json::to_string(&t).unwrap();
+            conn.execute(
+                "UPDATE notes SET tags = ?1, updated_at = ?2 WHERE id = ?3",
+                [&tags_json, &now, id],
+            )?;
+        }
+
+        Ok(())
+    }
+
+    pub fn delete_note(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Update retrieval statistics when note appears in search results
+    pub fn update_note_retrieval(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE notes SET last_retrieved_at = ?1, retrieval_count = retrieval_count + 1 WHERE id = ?2",
+            [&now, id],
+        )?;
+        Ok(())
+    }
+
+    /// Calculate note weight based on forgetting curve
+    /// Weight = base_weight * time_decay * access_frequency
+    pub fn calculate_note_weight(&self, note: &Note) -> f64 {
+        let base_weight = 1.0;
+
+        // Time decay factor (forgetting curve)
+        let time_decay = if let Some(last_accessed) = &note.last_accessed_at {
+            if let Ok(last_time) = chrono::DateTime::parse_from_rfc3339(last_accessed) {
+                let now = chrono::Utc::now();
+                let last_time_utc = last_time.with_timezone(&chrono::Utc);
+                let days_since_access = (now - last_time_utc).num_days() as f64;
+                let decay_rate = 30.0; // 30 days half-life
+                1.0 / (1.0 + days_since_access / decay_rate)
+            } else {
+                0.5 // Default if parse fails
+            }
+        } else {
+            0.3 // Never accessed
+        };
+
+        // Access frequency factor
+        let access_frequency = (1.0 + note.access_count as f64).ln();
+
+        base_weight * time_decay * access_frequency
     }
 }
