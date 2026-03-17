@@ -11,6 +11,10 @@ const TODO_MANAGER_SKILL: &str = include_str!("../../skills-default/todo-manager
 const PROFILE_SKILL: &str = include_str!("../../skills-default/profile/SKILL.md");
 const NOTE_MANAGER_SKILL: &str = include_str!("../../skills-default/note-manager/SKILL.md");
 const SEARCH_NOTES_SKILL: &str = include_str!("../../skills-default/search-notes/SKILL.md");
+const WEBFETCH_SKILL: &str = include_str!("../../skills-default/webfetch/SKILL.md");
+const BOCHA_SEARCH_SKILL: &str = include_str!("../../skills-default/bocha-search/SKILL.md");
+const PAGE_CONTEXT_SKILL: &str = include_str!("../../skills-default/page-context/SKILL.md");
+const ALARM_MANAGER_SKILL: &str = include_str!("../../skills-default/alarm-manager/SKILL.md");
 const SUPPORTED_TOOLS: &[&str] = &[
     "todo_create",
     "todo_list",
@@ -28,6 +32,12 @@ const SUPPORTED_TOOLS: &[&str] = &[
     "update_note",
     "delete_note",
     "search_notes",
+    "webfetch",
+    "bocha_search",
+    "get_current_page_context",
+    "alarm_create",
+    "alarm_list",
+    "alarm_cancel",
 ];
 
 /// Write built-in skills into the workspace if they don't exist yet.
@@ -39,6 +49,10 @@ pub fn ensure_default_skills(workspace: &Path) {
         ("profile", PROFILE_SKILL),
         ("note-manager", NOTE_MANAGER_SKILL),
         ("search-notes", SEARCH_NOTES_SKILL),
+        ("webfetch", WEBFETCH_SKILL),
+        ("bocha-search", BOCHA_SEARCH_SKILL),
+        ("page-context", PAGE_CONTEXT_SKILL),
+        ("alarm-manager", ALARM_MANAGER_SKILL),
     ];
 
     for (name, content) in defaults {

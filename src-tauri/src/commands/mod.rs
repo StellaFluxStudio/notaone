@@ -1,6 +1,8 @@
 pub mod config;
 pub mod assistant;
-pub mod todos;
+pub mod alarm;
+pub mod cache;
+pub mod bocha;
 pub mod chat;
 pub mod files;
 pub mod scheduler;
@@ -8,4 +10,6 @@ pub mod wakapi;
 pub mod gitea;
 pub mod notes;
 pub mod model_config;
-pub mod cache;
+pub mod todos;
+pub mod page_context;
+pub mod pomodoro;

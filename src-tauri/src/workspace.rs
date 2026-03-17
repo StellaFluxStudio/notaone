@@ -1,14 +1,23 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-use serde::{Deserialize, Serialize};
-use tauri::State;
-use crate::state::AppState;
 use crate::database::Database;
 use crate::skills::ensure_default_skills;
+use crate::state::AppState;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use tauri::State;
 
 // ── Path helpers ──────────────────────────────────────────────────────────────
 
 pub fn default_workspace_dir() -> PathBuf {
+    if let Ok(home) = std::env::var("HOME") {
+        let home = PathBuf::from(home);
+        let documents = home.join("Documents");
+        if documents.exists() {
+            return documents.join("NotaOne");
+        }
+        return home.join("NotaOne");
+    }
+
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
@@ -110,16 +119,15 @@ pub fn set_workspace_directory(
 ) -> Result<(), String> {
     let workspace_path = normalize_workspace_path(&workspace_dir)?;
 
-    fs::create_dir_all(&workspace_path)
-        .map_err(|e| format!("创建工作目录失败: {}", e))?;
+    fs::create_dir_all(&workspace_path).map_err(|e| format!("创建工作目录失败: {}", e))?;
     fs::create_dir_all(workspace_data_dir(&workspace_path))
         .map_err(|e| format!("创建数据目录失败: {}", e))?;
     fs::create_dir_all(skills_dir(&workspace_path))
         .map_err(|e| format!("创建 skills 目录失败: {}", e))?;
     ensure_default_skills(&workspace_path);
 
-    let new_db = Database::new(db_path_for_workspace(&workspace_path))
-        .map_err(|e| e.to_string())?;
+    let new_db =
+        Database::new(db_path_for_workspace(&workspace_path)).map_err(|e| e.to_string())?;
 
     {
         let mut db_guard = state.db.lock().unwrap();

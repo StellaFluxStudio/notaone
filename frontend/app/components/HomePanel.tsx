@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { TodoItem, WakapiAllTime, WakapiStats, GiteaStats } from '../types'
 
-export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void, isChatOpen?: boolean }) {
+export function HomePanel({ onOpenTodos, isChatOpen, onDataReady }: { onOpenTodos: () => void, isChatOpen?: boolean, onDataReady?: (data: unknown) => void }) {
   const [longTermTasks, setLongTermTasks] = useState<TodoItem[]>([])
   const [shortTermTasks, setShortTermTasks] = useState<TodoItem[]>([])
   const [wakapiStats, setWakapiStats] = useState<WakapiStats | null>(null)
@@ -29,6 +29,13 @@ export function HomePanel({ onOpenTodos, isChatOpen }: { onOpenTodos: () => void
         setWakapiAllTime(allTime)
         setGiteaStats(gitea)
         setWakapiError(stats ? '' : '未连接 Wakapi')
+        onDataReady?.({
+          long_term_tasks: longItems.filter(t => !t.parent_id),
+          short_term_pending: shortItems.filter(t => !t.parent_id),
+          wakapi_last_7_days: stats,
+          wakapi_all_time: allTime,
+          gitea_stats: gitea,
+        })
       } catch (error) {
         console.error('Failed to load dashboard data:', error)
         setWakapiError('数据暂不可用')

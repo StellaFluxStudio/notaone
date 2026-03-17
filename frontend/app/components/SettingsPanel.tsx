@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { CheckCircle2, FolderOpen, Globe, Key, Activity, GitBranch, Keyboard, Sparkles } from 'lucide-react'
+import { CheckCircle2, FolderOpen, Globe, Key, Activity, GitBranch, Keyboard, Sparkles, Search } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { AssistantSettings, Config, WorkspaceConfig } from '../types'
 import { SettingField } from './ui/SettingField'
@@ -15,9 +15,16 @@ export function SettingsPanel() {
   const [wakapiApiKey, setWakapiApiKey] = useState('')
   const [giteaUrl, setGiteaUrl] = useState('')
   const [giteaToken, setGiteaToken] = useState('')
+  const [githubToken, setGithubToken] = useState('')
+  const [gitlabUrl, setGitlabUrl] = useState('')
+  const [gitlabToken, setGitlabToken] = useState('')
+  const [codeHostProvider, setCodeHostProvider] = useState<'gitea' | 'github' | 'gitlab'>('gitea')
+  const [bochaApiKey, setBochaApiKey] = useState('')
   const [loading, setLoading] = useState(false)
   const [testingWakapi, setTestingWakapi] = useState(false)
   const [testingGitea, setTestingGitea] = useState(false)
+  const [testingGithub, setTestingGithub] = useState(false)
+  const [testingGitlab, setTestingGitlab] = useState(false)
   const [message, setMessage] = useState('')
 
   const loadConfig = useCallback(async () => {
@@ -32,6 +39,11 @@ export function SettingsPanel() {
         setWakapiApiKey(config.wakapi_api_key || '')
         setGiteaUrl(config.gitea_url || '')
         setGiteaToken(config.gitea_token || '')
+        setGithubToken(config.github_token || '')
+        setGitlabUrl(config.gitlab_url || '')
+        setGitlabToken(config.gitlab_token || '')
+        setCodeHostProvider((config.code_host_provider as 'gitea' | 'github' | 'gitlab') || 'gitea')
+        setBochaApiKey(config.bocha_api_key || '')
       }
       setAssistantShortcut(assistant.shortcut || 'CommandOrControl+Shift+Space')
       setWorkspaceDir(workspace.workspace_dir || workspace.default_workspace_dir)
@@ -122,13 +134,17 @@ export function SettingsPanel() {
     setLoading(true)
     setMessage('')
     try {
-      await invoke('update_gitea_config', {
+      await invoke('update_code_host_config', {
+        provider: codeHostProvider,
         giteaUrl: giteaUrl || null,
         giteaToken: giteaToken || null,
+        githubToken: githubToken || null,
+        gitlabUrl: gitlabUrl || null,
+        gitlabToken: gitlabToken || null,
       })
-      setMessage('Gitea 配置保存成功！')
+      setMessage('代码仓库配置保存成功！')
     } catch (error) {
-      setMessage(`Gitea 配置保存失败: ${error}`)
+      setMessage(`代码仓库配置保存失败: ${error}`)
     } finally {
       setLoading(false)
     }
@@ -151,6 +167,60 @@ export function SettingsPanel() {
       setMessage(`✗ Gitea 连接失败: ${error}`)
     } finally {
       setTestingGitea(false)
+    }
+  }
+
+  const handleTestGithub = async () => {
+    if (!githubToken) {
+      setMessage('请先填写 GitHub Token')
+      return
+    }
+    setTestingGithub(true)
+    setMessage('')
+    try {
+      const result = await invoke<{ login: string }>('test_github_connection', {
+        githubToken,
+      })
+      setMessage(`✓ GitHub 连接成功，用户: ${result.login}`)
+    } catch (error) {
+      setMessage(`✗ GitHub 连接失败: ${error}`)
+    } finally {
+      setTestingGithub(false)
+    }
+  }
+
+  const handleTestGitlab = async () => {
+    if (!gitlabUrl || !gitlabToken) {
+      setMessage('请先填写 GitLab URL 和 Token')
+      return
+    }
+    setTestingGitlab(true)
+    setMessage('')
+    try {
+      const result = await invoke<{ login: string }>('test_gitlab_connection', {
+        gitlabUrl,
+        gitlabToken,
+      })
+      setMessage(`✓ GitLab 连接成功，用户: ${result.login}`)
+    } catch (error) {
+      setMessage(`✗ GitLab 连接失败: ${error}`)
+    } finally {
+      setTestingGitlab(false)
+    }
+  }
+
+  const handleSaveBocha = async () => {
+    setLoading(true)
+    setMessage('')
+    try {
+      await invoke('update_bocha_config', {
+        bochaApiKey: bochaApiKey || null,
+      })
+      setMessage('Bocha 配置保存成功！')
+    } catch (error) {
+      setMessage(`Bocha 配置保存失败: ${error}`)
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -315,34 +385,93 @@ export function SettingsPanel() {
         </div>
       </div>
 
-      {/* Gitea 集成 */}
+      {/* 代码仓库集成 */}
       <div className="apple-card p-8 space-y-6">
         <div>
           <h2 className="text-xl font-medium flex items-center gap-2 mb-2">
-            <GitBranch size={20} /> Gitea 集成
+            <GitBranch size={20} /> 代码仓库集成
           </h2>
           <p className="text-sm text-[#86868B]">
-            连接 Gitea 以在主页显示代码仓库统计（可选）
+            支持 Gitea、GitHub 与 GitLab，用于显示代码仓库统计（可选）
           </p>
         </div>
 
-        <SettingField
-          icon={<Globe size={18} />}
-          label="Gitea URL"
-          value={giteaUrl}
-          onChange={setGiteaUrl}
-          placeholder="https://gitea.stellaflux.cn"
-        />
-        <SettingField
-          icon={<Key size={18} />}
-          label="Gitea Token"
-          value={giteaToken}
-          onChange={setGiteaToken}
-          placeholder="7857602b4c194508b65baa5072dbe2932f6d409a"
-          type="password"
-        />
+        <div className="grid grid-cols-3 gap-3 rounded-2xl bg-[#F9F9FB] p-2 border border-[#E8E8ED]">
+          <button
+            type="button"
+            onClick={() => setCodeHostProvider('gitea')}
+            className={`rounded-xl px-4 py-3 text-sm font-medium transition-colors ${codeHostProvider === 'gitea' ? 'bg-black text-white' : 'text-[#86868B] hover:text-black'}`}
+          >
+            Gitea
+          </button>
+          <button
+            type="button"
+            onClick={() => setCodeHostProvider('github')}
+            className={`rounded-xl px-4 py-3 text-sm font-medium transition-colors ${codeHostProvider === 'github' ? 'bg-black text-white' : 'text-[#86868B] hover:text-black'}`}
+          >
+            GitHub
+          </button>
+          <button
+            type="button"
+            onClick={() => setCodeHostProvider('gitlab')}
+            className={`rounded-xl px-4 py-3 text-sm font-medium transition-colors ${codeHostProvider === 'gitlab' ? 'bg-black text-white' : 'text-[#86868B] hover:text-black'}`}
+          >
+            GitLab
+          </button>
+        </div>
 
-        {message && message.includes('Gitea') && (
+        {codeHostProvider === 'gitea' && (
+          <>
+            <SettingField
+              icon={<Globe size={18} />}
+              label="Gitea URL"
+              value={giteaUrl}
+              onChange={setGiteaUrl}
+              placeholder="https://gitea.stellaflux.cn"
+            />
+            <SettingField
+              icon={<Key size={18} />}
+              label="Gitea Token"
+              value={giteaToken}
+              onChange={setGiteaToken}
+              placeholder="7857602b4c194508b65baa5072dbe2932f6d409a"
+              type="password"
+            />
+          </>
+        )}
+
+        {codeHostProvider === 'github' && (
+          <SettingField
+            icon={<Key size={18} />}
+            label="GitHub Token"
+            value={githubToken}
+            onChange={setGithubToken}
+            placeholder="github_pat_xxxxxxxxxxxxxxxxxxxx"
+            type="password"
+          />
+        )}
+
+        {codeHostProvider === 'gitlab' && (
+          <>
+            <SettingField
+              icon={<Globe size={18} />}
+              label="GitLab URL"
+              value={gitlabUrl}
+              onChange={setGitlabUrl}
+              placeholder="https://gitlab.com"
+            />
+            <SettingField
+              icon={<Key size={18} />}
+              label="GitLab Token"
+              value={gitlabToken}
+              onChange={setGitlabToken}
+              placeholder="glpat-xxxxxxxxxxxxxxxxxxxx"
+              type="password"
+            />
+          </>
+        )}
+
+        {message && (message.includes('Gitea') || message.includes('GitHub') || message.includes('GitLab') || message.includes('代码仓库')) && (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -357,20 +486,79 @@ export function SettingsPanel() {
 
         <div className="flex gap-3">
           <button
-            onClick={handleTestGitea}
-            disabled={testingGitea || !giteaUrl || !giteaToken}
+            onClick={
+              codeHostProvider === 'github' 
+                ? handleTestGithub 
+                : codeHostProvider === 'gitlab' 
+                ? handleTestGitlab 
+                : handleTestGitea
+            }
+            disabled={
+              codeHostProvider === 'github' 
+                ? (testingGithub || !githubToken) 
+                : codeHostProvider === 'gitlab'
+                ? (testingGitlab || !gitlabUrl || !gitlabToken)
+                : (testingGitea || !giteaUrl || !giteaToken)
+            }
             className="flex-1 border border-[#E8E8ED] bg-white hover:bg-[#F5F5F7] disabled:bg-[#F9F9FB] text-black font-medium py-4 rounded-xl transition-all disabled:cursor-not-allowed"
           >
-            {testingGitea ? '测试中...' : '测试连接'}
+            {(testingGitea || testingGithub || testingGitlab) ? '测试中...' : '测试连接'}
           </button>
           <button
             onClick={handleSaveGitea}
             disabled={loading}
             className="flex-1 bg-black hover:bg-[#1D1D1F] disabled:bg-[#86868B] text-white font-medium py-4 rounded-xl transition-all disabled:cursor-not-allowed"
           >
-            {loading ? '保存中...' : '保存 Gitea'}
+            {loading ? '保存中...' : '保存代码仓库配置'}
           </button>
         </div>
+      </div>
+
+      {/* Bocha 集成 */}
+      <div className="apple-card p-8 space-y-6">
+        <div>
+          <h2 className="text-xl font-medium flex items-center gap-2 mb-2">
+            <Search size={20} /> Bocha AI 搜索
+          </h2>
+          <p className="text-sm text-[#86868B]">
+            配置博查 AI 搜索引擎 API Key，用于全网搜索功能（可选）
+          </p>
+        </div>
+
+        <SettingField
+          icon={<Key size={18} />}
+          label="Bocha API Key"
+          value={bochaApiKey}
+          onChange={setBochaApiKey}
+          placeholder="sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          type="password"
+        />
+
+        <div className="rounded-xl border border-[#E8E8ED] bg-[#F9F9FB] px-4 py-3 text-xs text-[#86868B] space-y-1">
+          <p>前往 <a href="https://open.bocha.cn" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">https://open.bocha.cn</a> 获取 API Key</p>
+          <p>配置后可在对话中使用 bocha-search skill 进行全网搜索</p>
+        </div>
+
+        {message && message.includes('Bocha') && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className={`flex items-center gap-2 p-4 rounded-xl ${
+              message.includes('成功') || message.includes('✓') ? 'bg-black text-white' : 'bg-red-50 text-red-800 border border-red-200'
+            }`}
+          >
+            {(message.includes('成功') || message.includes('✓')) && <CheckCircle2 size={16} />}
+            <span className="text-sm font-medium">{message}</span>
+          </motion.div>
+        )}
+
+        <button
+          onClick={handleSaveBocha}
+          disabled={loading}
+          className="w-full bg-black hover:bg-[#1D1D1F] disabled:bg-[#86868B] text-white font-medium py-4 rounded-xl transition-all disabled:cursor-not-allowed"
+        >
+          {loading ? '保存中...' : '保存 Bocha'}
+        </button>
       </div>
     </div>
   )

@@ -85,34 +85,31 @@ pub async fn trigger_task_now(
             .ok_or("Task not found")?
     };
 
-    // Execute task immediately based on type
+    // Execute task immediately - use async versions directly (NOT block_in_place)
     let start_time = std::time::Instant::now();
     let result = match task.task_type.as_str() {
         "auto_title_sessions" => {
-            crate::scheduler::execute_auto_title_sessions_sync(state.inner())
+            crate::scheduler::execute_auto_title_sessions(state.inner()).await
         }
         "cache_refresh" => {
-            crate::scheduler::execute_cache_refresh_sync(state.inner())
+            crate::scheduler::execute_cache_refresh(state.inner()).await
         }
         _ => Err(format!("Unknown task type: {}", task.task_type)),
     };
 
     let duration_ms = start_time.elapsed().as_millis() as i64;
 
-    // Log execution
-    let db = state.db.lock().unwrap();
-    let (status, output, error) = match &result {
-        Ok(msg) => ("success", Some(msg.as_str()), None),
-        Err(err) => ("failed", None, Some(err.as_str())),
-    };
-
-    db.log_task_execution(&task_id, status, output, error, Some(duration_ms))
-        .map_err(|e| e.to_string())?;
-
-    // Update last_run time
-    let now = chrono::Utc::now().to_rfc3339();
-    db.update_task_run_time(&task_id, &now, None)
-        .map_err(|e| e.to_string())?;
+    // Always write execution log, regardless of success or failure
+    {
+        let db = state.db.lock().unwrap();
+        let (status, output, error) = match &result {
+            Ok(msg) => ("success", Some(msg.as_str()), None),
+            Err(err) => ("failed", None, Some(err.as_str())),
+        };
+        let _ = db.log_task_execution(&task_id, status, output, error, Some(duration_ms));
+        let now = chrono::Utc::now().to_rfc3339();
+        let _ = db.update_task_run_time(&task_id, &now, None);
+    }
 
     result
 }

@@ -40,6 +40,11 @@ export interface Config {
   wakapi_api_key?: string | null
   gitea_url?: string | null
   gitea_token?: string | null
+  github_token?: string | null
+  gitlab_url?: string | null
+  gitlab_token?: string | null
+  code_host_provider?: string | null
+  bocha_api_key?: string | null
   active_model_config_id?: number | null
   created_at: string
   updated_at: string
@@ -131,6 +136,36 @@ export interface TaskExecutionLog {
   error: string | null
   duration_ms: number | null
   executed_at: string
+}
+
+export interface FocusSession {
+  id: string
+  planned_minutes: number
+  duration_seconds: number
+  started_at: string
+  completed_at: string
+  created_at: string
+}
+
+export interface FocusStats {
+  total_sessions: number
+  total_focus_seconds: number
+  today_sessions: number
+  today_focus_seconds: number
+  week_sessions: number
+  week_focus_seconds: number
+  average_focus_seconds: number
+  longest_focus_seconds: number
+}
+
+export interface AlarmItem {
+  id: string
+  title: string
+  trigger_at: string
+  note: string | null
+  status: string
+  created_at: string
+  triggered_at: string | null
 }
 
 export interface GiteaUser {
@@ -227,4 +262,4 @@ export interface NoteSearchResult {
   weight: number
 }
 
-export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron' | 'gitea' | 'notes'
+export type AppView = 'home' | 'skills' | 'todos' | 'sessions' | 'settings' | 'profile' | 'cron' | 'gitea' | 'notes' | 'pomodoro'

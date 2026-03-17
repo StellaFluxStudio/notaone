@@ -142,24 +142,34 @@ async fn generate_session_title_with_independent_agent(
     app_state: &crate::state::AppState,
     messages: &[crate::database::ChatMessage],
 ) -> Result<String, String> {
-    // Get API config
-    let config = {
+    // Get active model config (prefer active model config, fall back to legacy config)
+    let (base_url, model, api_key) = {
         let db = app_state.db.lock().unwrap();
-        db.get_config().map_err(|e| e.to_string())?
-            .ok_or("API config not found")?
+        if let Ok(Some(mc)) = db.get_active_model_config() {
+            (mc.base_url, mc.model, mc.api_key)
+        } else if let Ok(Some(cfg)) = db.get_config() {
+            if !cfg.base_url.is_empty() && !cfg.model.is_empty() {
+                (cfg.base_url, cfg.model, cfg.api_key)
+            } else {
+                return Err("No model configured. Please set an active model in Settings.".to_string());
+            }
+        } else {
+            return Err("No model config found. Please configure a model in Settings.".to_string());
+        }
     };
 
     // Build a summary of the conversation (first 10 messages)
     let mut conversation_summary = String::new();
-    for (i, msg) in messages.iter().take(10).enumerate() {
+    for msg in messages.iter().take(10) {
         if msg.role == "user" || msg.role == "assistant" {
-            let content = if msg.content.len() > 200 {
-                format!("{}...", &msg.content[..200])
+            // Safe truncation: use chars() not byte slices to avoid UTF-8 boundary panic
+            let content: String = msg.content.chars().take(150).collect();
+            let content = if msg.content.chars().count() > 150 {
+                format!("{}...", content)
             } else {
-                msg.content.clone()
+                content
             };
             conversation_summary.push_str(&format!("{}: {}\n", msg.role, content));
-            if i >= 9 { break; }
         }
     }
 
@@ -167,7 +177,7 @@ async fn generate_session_title_with_independent_agent(
     // This is a fresh HTTP request with its own context, not using any existing session
     let client = reqwest::Client::new();
     let request_body = serde_json::json!({
-        "model": config.model,
+        "model": model,
         "messages": [
             {
                 "role": "system",
@@ -186,8 +196,8 @@ async fn generate_session_title_with_independent_agent(
     });
 
     let response = client
-        .post(format!("{}/chat/completions", config.base_url.trim_end_matches('/')))
-        .header("Authorization", format!("Bearer {}", config.api_key))
+        .post(format!("{}/chat/completions", base_url.trim_end_matches('/')))
+        .header("Authorization", format!("Bearer {}", api_key))
         .header("Content-Type", "application/json")
         .json(&request_body)
         .send()
@@ -287,23 +297,32 @@ pub async fn execute_cache_refresh(app_state: &crate::state::AppState) -> Result
 }
 
 async fn refresh_gitea_cache(app_state: &crate::state::AppState) -> Result<(), String> {
-    let (gitea_url, gitea_token) = {
+    let config = {
         let db = app_state.db.lock().unwrap();
-        let config = db.get_config()
+        db.get_config()
             .map_err(|e| e.to_string())?
-            .ok_or("No config found")?;
-        
-        match (config.gitea_url, config.gitea_token) {
-            (Some(url), Some(token)) => (url, token),
-            _ => return Ok(()), // Skip if not configured
-        }
+            .ok_or("No config found")?
     };
 
-    // Fetch and cache stats
-    if let Ok(stats) = crate::gitea::fetch_stats(&gitea_url, &gitea_token).await {
+    let stats = match config.code_host_provider.as_deref().unwrap_or("gitea") {
+        "github" => {
+            let Some(token) = config.github_token else { return Ok(()); };
+            crate::github::fetch_stats(&token).await.ok()
+        }
+        _ => match (config.gitea_url, config.gitea_token) {
+            (Some(url), Some(token)) => crate::gitea::fetch_stats(&url, &token).await.ok(),
+            _ => None,
+        },
+    };
+
+    if let Some(stats) = stats {
         let db = app_state.db.lock().unwrap();
         if let Ok(json) = serde_json::to_string(&stats) {
-            let _ = db.set_cache("gitea_stats", &json, 30);
+            let provider = match config.code_host_provider.as_deref().unwrap_or("gitea") {
+                "github" => "github",
+                _ => "gitea",
+            };
+            let _ = db.set_cache(&format!("{}_stats", provider), &json, 30);
         }
     }
 

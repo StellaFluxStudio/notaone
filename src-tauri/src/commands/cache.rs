@@ -19,19 +19,25 @@ pub async fn refresh_cache_on_page_switch(
 }
 
 async fn refresh_gitea_cache(state: &AppState) -> Result<(), String> {
-    let (gitea_url, gitea_token) = {
+    let config = {
         let db = state.db.lock().unwrap();
-        let config = db.get_config()
+        db.get_config()
             .map_err(|e| e.to_string())?
-            .ok_or("No config found")?;
-        
-        match (config.gitea_url, config.gitea_token) {
-            (Some(url), Some(token)) => (url, token),
-            _ => return Ok(()), // Skip if not configured
-        }
+            .ok_or("No config found")?
     };
 
-    if let Ok(stats) = crate::gitea::fetch_stats(&gitea_url, &gitea_token).await {
+    let stats = match config.code_host_provider.as_deref().unwrap_or("gitea") {
+        "github" => {
+            let Some(token) = config.github_token else { return Ok(()); };
+            crate::github::fetch_stats(&token).await.ok()
+        }
+        _ => match (config.gitea_url, config.gitea_token) {
+            (Some(url), Some(token)) => crate::gitea::fetch_stats(&url, &token).await.ok(),
+            _ => None,
+        },
+    };
+
+    if let Some(stats) = stats {
         let db = state.db.lock().unwrap();
         if let Ok(json) = serde_json::to_string(&stats) {
             let _ = db.set_cache("gitea_stats", &json, 30);

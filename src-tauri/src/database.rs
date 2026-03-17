@@ -20,6 +20,16 @@ pub struct AppConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gitea_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gitlab_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gitlab_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code_host_provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bocha_api_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub active_model_config_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
@@ -99,6 +109,39 @@ pub struct TaskExecutionLog {
     pub error: Option<String>,
     pub duration_ms: Option<i64>,
     pub executed_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FocusSession {
+    pub id: String,
+    pub planned_minutes: i64,
+    pub duration_seconds: i64,
+    pub started_at: String,
+    pub completed_at: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FocusStats {
+    pub total_sessions: i64,
+    pub total_focus_seconds: i64,
+    pub today_sessions: i64,
+    pub today_focus_seconds: i64,
+    pub week_sessions: i64,
+    pub week_focus_seconds: i64,
+    pub average_focus_seconds: i64,
+    pub longest_focus_seconds: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AlarmItem {
+    pub id: String,
+    pub title: String,
+    pub trigger_at: String,
+    pub note: Option<String>,
+    pub status: String,
+    pub created_at: String,
+    pub triggered_at: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -285,6 +328,16 @@ impl Database {
         // Migrate: add Gitea configuration columns
         let _ = conn.execute("ALTER TABLE app_config ADD COLUMN gitea_url TEXT", []);
         let _ = conn.execute("ALTER TABLE app_config ADD COLUMN gitea_token TEXT", []);
+        let _ = conn.execute("ALTER TABLE app_config ADD COLUMN github_token TEXT", []);
+        let _ = conn.execute("ALTER TABLE app_config ADD COLUMN gitlab_url TEXT", []);
+        let _ = conn.execute("ALTER TABLE app_config ADD COLUMN gitlab_token TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE app_config ADD COLUMN code_host_provider TEXT",
+            [],
+        );
+
+        // Migrate: add Bocha API key column
+        let _ = conn.execute("ALTER TABLE app_config ADD COLUMN bocha_api_key TEXT", []);
 
         // Create scheduled_tasks table
         conn.execute(
@@ -315,6 +368,31 @@ impl Database {
                 duration_ms INTEGER,
                 executed_at TEXT NOT NULL,
                 FOREIGN KEY (task_id) REFERENCES scheduled_tasks(id)
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS focus_sessions (
+                id TEXT PRIMARY KEY,
+                planned_minutes INTEGER NOT NULL,
+                duration_seconds INTEGER NOT NULL,
+                started_at TEXT NOT NULL,
+                completed_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )",
+            [],
+        )?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS alarms (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                trigger_at TEXT NOT NULL,
+                note TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                triggered_at TEXT
             )",
             [],
         )?;
@@ -417,7 +495,7 @@ impl Database {
     pub fn get_config(&self) -> Result<Option<AppConfig>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, base_url, model, api_key, assistant_shortcut, wakapi_url, wakapi_api_key, gitea_url, gitea_token, active_model_config_id, created_at, updated_at FROM app_config LIMIT 1",
+            "SELECT id, base_url, model, api_key, assistant_shortcut, wakapi_url, wakapi_api_key, gitea_url, gitea_token, github_token, gitlab_url, gitlab_token, code_host_provider, bocha_api_key, active_model_config_id, created_at, updated_at FROM app_config LIMIT 1",
             [],
             |row| {
                 Ok(AppConfig {
@@ -430,9 +508,14 @@ impl Database {
                     wakapi_api_key: row.get(6)?,
                     gitea_url: row.get(7)?,
                     gitea_token: row.get(8)?,
-                    active_model_config_id: row.get(9)?,
-                    created_at: row.get(10)?,
-                    updated_at: row.get(11)?,
+                    github_token: row.get(9)?,
+                    gitlab_url: row.get(10)?,
+                    gitlab_token: row.get(11)?,
+                    code_host_provider: row.get(12)?,
+                    bocha_api_key: row.get(13)?,
+                    active_model_config_id: row.get(14)?,
+                    created_at: row.get(15)?,
+                    updated_at: row.get(16)?,
                 })
             },
         )
@@ -470,6 +553,42 @@ impl Database {
         conn.execute(
             "UPDATE app_config SET gitea_url = ?1, gitea_token = ?2, updated_at = ?3 WHERE id = 1",
             rusqlite::params![gitea_url, gitea_token, &now],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn update_code_host_config(
+        &self,
+        provider: Option<&str>,
+        gitea_url: Option<&str>,
+        gitea_token: Option<&str>,
+        github_token: Option<&str>,
+        gitlab_url: Option<&str>,
+        gitlab_token: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        Self::ensure_app_config_row(&conn)?;
+
+        conn.execute(
+            "UPDATE app_config SET code_host_provider = ?1, gitea_url = ?2, gitea_token = ?3, github_token = ?4, gitlab_url = ?5, gitlab_token = ?6, updated_at = ?7 WHERE id = 1",
+            rusqlite::params![provider, gitea_url, gitea_token, github_token, gitlab_url, gitlab_token, &now],
+        )?;
+
+        Ok(())
+    }
+
+    pub fn update_bocha_config(&self, bocha_api_key: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        Self::ensure_app_config_row(&conn)?;
+
+        conn.execute(
+            "UPDATE app_config SET bocha_api_key = ?1, updated_at = ?2 WHERE id = 1",
+            rusqlite::params![bocha_api_key, &now],
         )?;
 
         Ok(())
@@ -988,6 +1107,179 @@ impl Database {
         if deleted == 0 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
+        Ok(())
+    }
+
+    pub fn create_focus_session(
+        &self,
+        id: &str,
+        planned_minutes: i64,
+        duration_seconds: i64,
+        started_at: &str,
+        completed_at: &str,
+    ) -> Result<FocusSession> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO focus_sessions (id, planned_minutes, duration_seconds, started_at, completed_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![id, planned_minutes, duration_seconds, started_at, completed_at, &now],
+        )?;
+
+        Ok(FocusSession {
+            id: id.to_string(),
+            planned_minutes,
+            duration_seconds,
+            started_at: started_at.to_string(),
+            completed_at: completed_at.to_string(),
+            created_at: now,
+        })
+    }
+
+    pub fn list_focus_sessions(&self, limit: Option<i64>) -> Result<Vec<FocusSession>> {
+        let conn = self.conn.lock().unwrap();
+        let query = match limit {
+            Some(_) => "SELECT id, planned_minutes, duration_seconds, started_at, completed_at, created_at FROM focus_sessions ORDER BY completed_at DESC LIMIT ?1",
+            None => "SELECT id, planned_minutes, duration_seconds, started_at, completed_at, created_at FROM focus_sessions ORDER BY completed_at DESC",
+        };
+        let mut stmt = conn.prepare(query)?;
+
+        let sessions = match limit {
+            Some(limit) => stmt
+                .query_map([limit], |row| {
+                    Ok(FocusSession {
+                        id: row.get(0)?,
+                        planned_minutes: row.get(1)?,
+                        duration_seconds: row.get(2)?,
+                        started_at: row.get(3)?,
+                        completed_at: row.get(4)?,
+                        created_at: row.get(5)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>>>()?,
+            None => stmt
+                .query_map([], |row| {
+                    Ok(FocusSession {
+                        id: row.get(0)?,
+                        planned_minutes: row.get(1)?,
+                        duration_seconds: row.get(2)?,
+                        started_at: row.get(3)?,
+                        completed_at: row.get(4)?,
+                        created_at: row.get(5)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>>>()?,
+        };
+
+        Ok(sessions)
+    }
+
+    pub fn get_focus_stats(&self) -> Result<FocusStats> {
+        let conn = self.conn.lock().unwrap();
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let week_ago = (chrono::Utc::now() - chrono::Duration::days(7)).to_rfc3339();
+
+        let (total_sessions, total_focus_seconds, average_focus_seconds, longest_focus_seconds): (i64, i64, f64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(duration_seconds), 0), COALESCE(AVG(duration_seconds), 0), COALESCE(MAX(duration_seconds), 0) FROM focus_sessions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+
+        let (today_sessions, today_focus_seconds): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(duration_seconds), 0) FROM focus_sessions WHERE substr(completed_at, 1, 10) = ?1",
+            [today],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+
+        let (week_sessions, week_focus_seconds): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(duration_seconds), 0) FROM focus_sessions WHERE completed_at >= ?1",
+            [week_ago],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+
+        Ok(FocusStats {
+            total_sessions,
+            total_focus_seconds,
+            today_sessions,
+            today_focus_seconds,
+            week_sessions,
+            week_focus_seconds,
+            average_focus_seconds: average_focus_seconds.round() as i64,
+            longest_focus_seconds,
+        })
+    }
+
+    pub fn create_alarm(
+        &self,
+        id: &str,
+        title: &str,
+        trigger_at: &str,
+        note: Option<&str>,
+    ) -> Result<AlarmItem> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        conn.execute(
+            "INSERT INTO alarms (id, title, trigger_at, note, status, created_at, triggered_at) VALUES (?1, ?2, ?3, ?4, 'pending', ?5, NULL)",
+            rusqlite::params![id, title, trigger_at, note, &now],
+        )?;
+
+        Ok(AlarmItem {
+            id: id.to_string(),
+            title: title.to_string(),
+            trigger_at: trigger_at.to_string(),
+            note: note.map(|value| value.to_string()),
+            status: "pending".to_string(),
+            created_at: now,
+            triggered_at: None,
+        })
+    }
+
+    pub fn list_alarms(&self, status: Option<&str>) -> Result<Vec<AlarmItem>> {
+        let conn = self.conn.lock().unwrap();
+        let (query, params): (&str, Vec<String>) = if let Some(status) = status {
+            (
+                "SELECT id, title, trigger_at, note, status, created_at, triggered_at FROM alarms WHERE status = ?1 ORDER BY trigger_at ASC",
+                vec![status.to_string()],
+            )
+        } else {
+            (
+                "SELECT id, title, trigger_at, note, status, created_at, triggered_at FROM alarms ORDER BY trigger_at ASC",
+                Vec::new(),
+            )
+        };
+
+        let mut stmt = conn.prepare(query)?;
+        let alarms = stmt
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                Ok(AlarmItem {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    trigger_at: row.get(2)?,
+                    note: row.get(3)?,
+                    status: row.get(4)?,
+                    created_at: row.get(5)?,
+                    triggered_at: row.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(alarms)
+    }
+
+    pub fn mark_alarm_triggered(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE alarms SET status = 'triggered', triggered_at = ?1 WHERE id = ?2",
+            rusqlite::params![&now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn cancel_alarm(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE alarms SET status = 'cancelled' WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -1645,6 +1937,15 @@ impl Database {
             rusqlite::params![&now],
         )?;
 
+        Ok(())
+    }
+
+    pub fn delete_cache(&self, key: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM data_cache WHERE cache_key = ?1",
+            rusqlite::params![key],
+        )?;
         Ok(())
     }
 }

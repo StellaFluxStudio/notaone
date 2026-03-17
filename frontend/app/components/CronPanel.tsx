@@ -6,6 +6,7 @@ import { ScheduledTask, TaskExecutionLog } from '../types'
 
 const TASK_TYPES = [
   { value: 'auto_title_sessions', label: '自动命名会话', description: '扫描未命名会话并生成标题' },
+  { value: 'cache_refresh', label: '缓存刷新', description: '自动刷新 Gitea/GitHub 和 Wakapi 数据缓存' },
 ]
 
 export function CronPanel() {
@@ -122,12 +123,14 @@ export function CronPanel() {
     setMessage('')
     try {
       const result = await invoke<string>('trigger_task_now', { taskId })
-      setMessage(result)
-      await loadTasks()
-      await loadLogs(taskId)
+      setMessage(`✓ ${result}`)
     } catch (error) {
       setMessage(`执行失败: ${error}`)
     } finally {
+      // Always reload tasks and logs, whether success or failure
+      // Backend writes the log before returning, so we always fetch it
+      await loadTasks()
+      await loadLogs(taskId)
       setLoading(false)
     }
   }

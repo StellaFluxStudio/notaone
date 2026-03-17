@@ -18,7 +18,7 @@ const SCOPE_OPTIONS = [
   { key: 'long_term', label: '长期' },
 ]
 
-export function TodosPanel() {
+export function TodosPanel({ onDataReady }: { onDataReady?: (data: unknown) => void }) {
   const [todos, setTodos] = useState<TodoItem[]>([])
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [scopeFilter, setScopeFilter] = useState<string>('all')
@@ -31,6 +31,7 @@ export function TodosPanel() {
       const scopeParam = scopeFilter === 'all' ? null : scopeFilter
       const items = await invoke<TodoItem[]>('list_todos', { status, scope: scopeParam })
       setTodos(items)
+      onDataReady?.(items)
       
       // Auto-expand all tasks by default
       const parentIds = items.filter(t => !t.parent_id).map(t => t.id)

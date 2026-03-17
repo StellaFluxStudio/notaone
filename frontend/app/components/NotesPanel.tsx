@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event'
 import { ask } from '@tauri-apps/plugin-dialog'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import rehypeRaw from 'rehype-raw'
 import { Note, Folder, NoteSearchResult } from '../types'
 
 type NoteDetail = {
@@ -13,7 +14,7 @@ type NoteDetail = {
   content: string
 }
 
-export function NotesPanel() {
+export function NotesPanel({ onDataReady }: { onDataReady?: (data: unknown) => void }) {
   const [folders, setFolders] = useState<Folder[]>([])
   const [notes, setNotes] = useState<Note[]>([])
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null)
@@ -98,6 +99,16 @@ export function NotesPanel() {
       const data = await invoke<[Note, string] | null>('get_note', { id: noteId })
       if (data) {
         setSelectedNote({ note: data[0], content: data[1] })
+        // Push current note content to backend so AI can read it
+        onDataReady?.({
+          current_note: {
+            id: data[0].id,
+            title: data[0].title,
+            tags: data[0].tags,
+            updated_at: data[0].updated_at,
+            content: data[1],
+          }
+        })
       } else {
         setSelectedNote(null)
         setSelectedNoteId(null)
@@ -302,7 +313,7 @@ export function NotesPanel() {
             <span className="text-sm font-medium">All Notes</span>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto px-2 space-y-0.5 pb-20">
+        <div className="flex-1 overflow-y-auto px-2 space-y-0.5 pb-20 scrollbar-hide">
           {rootFolders.map(folder => (
             <FolderItem key={folder.id} folder={folder} />
           ))}
@@ -379,10 +390,13 @@ export function NotesPanel() {
                     </h3>
                     
                     {/* 搜索片段 */}
-                    <div 
-                      className={`text-[13px] mb-3 leading-relaxed ${isActive ? 'text-white/80' : 'text-[#86868B]'}`}
-                      dangerouslySetInnerHTML={{ __html: result.snippet }}
-                    />
+                    <div className={`text-[13px] mb-3 leading-relaxed prose prose-sm max-w-none ${
+                      isActive 
+                        ? 'prose-invert prose-p:text-white/80 prose-headings:text-white prose-strong:text-white prose-code:text-white/90' 
+                        : 'prose-p:text-[#86868B] prose-headings:text-[#1D1D1F] prose-strong:text-[#1D1D1F] prose-code:text-[#1D1D1F]'
+                    } prose-p:mb-1 prose-headings:my-1 prose-ul:my-1 prose-ol:my-1 prose-pre:bg-[#F5F5F7] prose-pre:border-none [&_mark]:bg-yellow-200 [&_mark]:text-black [&_mark]:px-1 [&_mark]:rounded`}>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{result.snippet}</ReactMarkdown>
+                    </div>
                     
                     <div className="flex items-center flex-wrap gap-2.5">
                       {result.note.tags && result.note.tags.length > 0 && (
@@ -433,15 +447,15 @@ export function NotesPanel() {
                 </div>
                 
                 {/* Middle Content */}
-                <div className="flex flex-col min-w-0 flex-1 justify-center py-1">
-                  <h3 className={`font-medium text-[15px] truncate mb-2 ${isActive ? 'text-white' : 'text-[#1D1D1F]'}`}>
+                <div className="flex flex-col min-w-0 shrink justify-center py-1 flex-1 pr-2">
+                  <h3 className={`font-medium text-[15px] mb-2 leading-snug break-words ${isActive ? 'text-white' : 'text-[#1D1D1F]'}`}>
                     {note.title}
                   </h3>
                   
-                  <div className="flex items-center flex-wrap gap-2.5">
+                  <div className="flex flex-wrap items-center gap-y-2 gap-x-3 mt-1 min-w-0">
                     {/* Tags */}
                     {note.tags && note.tags.length > 0 && (
-                      <div className="flex items-center gap-1.5 shrink-0 mr-1">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0 pr-2">
                         {note.tags.map((tag, idx) => (
                           <span key={idx} className={`text-[10px] uppercase font-medium px-2 py-0.5 rounded transition-colors ${
                             isActive ? 'bg-white/10 text-white/80' : 'bg-[#E8E8ED]/70 text-[#86868B] group-hover:bg-[#E8E8ED]'
@@ -466,7 +480,7 @@ export function NotesPanel() {
                 </div>
 
                 {/* Right Value */}
-                <div className="ml-4 pl-4 border-l border-black/5 shrink-0 hidden sm:flex flex-col items-end">
+                <div className="ml-auto pl-4 border-l border-black/5 shrink-0 hidden sm:flex flex-col items-end min-w-[60px]">
                   <span className={`text-[10px] uppercase tracking-wider mb-0.5 ${isActive ? 'text-white/50' : 'text-[#86868B]'}`}>热度</span>
                   <div className={`flex items-center gap-1 text-[14px] font-semibold ${isActive ? 'text-white' : 'text-[#1D1D1F]'}`}>
                     <TrendingUp size={14} />

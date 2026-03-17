@@ -3,29 +3,44 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { invoke } from '@tauri-apps/api/core'
-import { GitBranch, GitCommit, Star, GitFork, AlertCircle, Activity, Calendar, TrendingUp, Code, Zap } from 'lucide-react'
-import { GiteaStats, GiteaRepository, GiteaActivity, RepoStats } from '../types'
+import { GitBranch, GitCommit, Star, GitFork, AlertCircle, Activity, Calendar, TrendingUp, Code, Zap, RefreshCw } from 'lucide-react'
+import { Config, GiteaStats, GiteaRepository, GiteaActivity, RepoStats } from '../types'
 
-export function GiteaPanel() {
+export function GiteaPanel({ onDataReady }: { onDataReady?: (data: unknown) => void }) {
   const [stats, setStats] = useState<GiteaStats | null>(null)
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [provider, setProvider] = useState<'gitea' | 'github'>('gitea')
 
   useEffect(() => {
     loadGiteaStats()
   }, [])
 
-  const loadGiteaStats = async () => {
-    setLoading(true)
+  const loadGiteaStats = async (forceRefresh = false) => {
+    if (forceRefresh) {
+      setRefreshing(true)
+    } else {
+      setLoading(true)
+    }
     setError(null)
     try {
-      const data = await invoke<GiteaStats>('get_gitea_stats')
+      const config = await invoke<Config | null>('get_config')
+      const currentProvider = (config?.code_host_provider as 'gitea' | 'github') || (config?.github_token ? 'github' : 'gitea')
+      setProvider(currentProvider)
+      const data = await invoke<GiteaStats>('get_gitea_stats', { forceRefresh })
       setStats(data)
+      onDataReady?.({ provider: currentProvider, stats: data })
     } catch (err) {
       setError(String(err))
     } finally {
       setLoading(false)
+      setRefreshing(false)
     }
+  }
+
+  const handleRefresh = () => {
+    loadGiteaStats(true)
   }
 
   if (loading) {
@@ -43,10 +58,10 @@ export function GiteaPanel() {
           <div className="flex items-center gap-3 text-red-600">
             <AlertCircle size={24} />
             <div>
-              <h3 className="font-medium">无法加载 Gitea 数据</h3>
+              <h3 className="font-medium">无法加载 {provider === 'github' ? 'GitHub' : 'Gitea'} 数据</h3>
               <p className="text-sm text-[#86868B] mt-1">{error}</p>
               <p className="text-sm text-[#86868B] mt-2">
-                请在设置中配置 Gitea URL 和 Token
+                请在设置中配置 {provider === 'github' ? 'GitHub Token' : 'Gitea URL 和 Token'}
               </p>
             </div>
           </div>
@@ -100,9 +115,19 @@ export function GiteaPanel() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-8">
-      <div>
-        <h1 className="text-4xl font-serif font-medium mb-4">代码仓库</h1>
-        <p className="text-[#86868B] mb-8">Gitea 贡献统计与仓库概览</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-4xl font-serif font-medium mb-4">代码仓库</h1>
+          <p className="text-[#86868B] mb-8">{provider === 'github' ? 'GitHub' : 'Gitea'} 贡献统计与仓库概览</p>
+        </div>
+        <button
+          onClick={handleRefresh}
+          disabled={refreshing}
+          className="flex items-center gap-2 px-4 py-2 rounded-xl border border-[#E8E8ED] bg-white hover:bg-[#F5F5F7] disabled:bg-[#F9F9FB] disabled:cursor-not-allowed transition-all"
+        >
+          <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+          <span className="text-sm font-medium">{refreshing ? '刷新中...' : '刷新数据'}</span>
+        </button>
       </div>
 
       {/* 统计卡片 */}

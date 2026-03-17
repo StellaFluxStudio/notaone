@@ -8,11 +8,32 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Sparkles, ArrowUp, Plus, PanelRight, Square, Search, MessageSquare } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import rehypeRaw from 'rehype-raw'
 import { Session, Message, ModelConfig, NoteSearchResult } from '../types'
 
 type Mode = 'chat' | 'search'
 
+function AssistantToolCallMessage({ text }: { text: string }) {
+  const toolName = text.match(/Tool call:\s*([^\n]+)/)?.[1] ?? text
+
+  return (
+    <div className="max-w-[90%] border border-white/10 bg-white/[0.06] rounded-[18px] px-4 py-3">
+      <div className="text-[10px] uppercase tracking-wider text-[#86868B] mb-1">Tool Call</div>
+      <div className="text-[12px] leading-relaxed text-[#F5F5F7] font-mono">{toolName}</div>
+    </div>
+  )
+}
+
+function AssistantMetaMessage({ text }: { text: string }) {
+  return (
+    <div className="max-w-[90%] text-[11px] text-[#A1A1A6] border border-white/10 bg-white/[0.04] rounded-[16px] px-3 py-2">
+      {text}
+    </div>
+  )
+}
+
 export default function AssistantWindow() {
+  const INACTIVITY_MS = 30 * 60 * 1000
   const [messages, setMessages] = useState<Message[]>([])
   const [inputText, setInputText] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
@@ -23,13 +44,24 @@ export default function AssistantWindow() {
   const [mode, setMode] = useState<Mode>('chat')
   const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([])
   const [isSearching, setIsSearching] = useState(false)
+  const [requiresNewSession, setRequiresNewSession] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const activeSessionIdRef = useRef<string | null>(null)
-  const visibleMessages = messages.filter(
-    msg => msg.role !== 'tool_call' && msg.role !== 'tool_result' && msg.role !== 'meta_skill'
-  )
+  const inactivityTimerRef = useRef<number | null>(null)
 
+  const resetInactivityTimer = () => {
+    if (inactivityTimerRef.current) {
+      window.clearTimeout(inactivityTimerRef.current)
+    }
+    inactivityTimerRef.current = window.setTimeout(() => {
+      setMessages([])
+      setStreamingContent('')
+      setStreamingReasoning('')
+      setIsStreaming(false)
+      setRequiresNewSession(true)
+    }, INACTIVITY_MS)
+  }
   // Sync activeSession.id to ref
   useEffect(() => {
     activeSessionIdRef.current = activeSession?.id || null
@@ -41,6 +73,7 @@ export default function AssistantWindow() {
 
   // Initial load
   useEffect(() => {
+    resetInactivityTimer()
     invoke<Session[]>('list_assistant_sessions').then(sessions => {
       if (sessions && sessions.length > 0) {
         setActiveSession(sessions[0])
@@ -53,6 +86,8 @@ export default function AssistantWindow() {
     
     if (activeSession?.id) {
       fetchMessages(activeSession.id)
+      setRequiresNewSession(false)
+      resetInactivityTimer()
     } else {
       setMessages([])
     }
@@ -76,6 +111,7 @@ export default function AssistantWindow() {
     listen<{content: string; session_id: string}>('stream-chunk', (event) => {
       if (activeSessionIdRef.current === event.payload.session_id) {
         setStreamingContent(event.payload.content)
+        resetInactivityTimer()
       }
     }).then(fn => {
       unlistenToken = fn
@@ -84,6 +120,7 @@ export default function AssistantWindow() {
     listen<{content: string; session_id: string}>('stream-reasoning', (event) => {
       if (activeSessionIdRef.current === event.payload.session_id) {
         setStreamingReasoning(event.payload.content)
+        resetInactivityTimer()
       }
     }).then(fn => {
       unlistenReasoningToken = fn
@@ -92,6 +129,7 @@ export default function AssistantWindow() {
     listen<{session_id: string}>('message-added', (event) => {
       if (activeSessionIdRef.current === event.payload.session_id) {
         fetchMessages(event.payload.session_id)
+        resetInactivityTimer()
       }
     }).then(fn => {
       unlistenMessageAdded = fn
@@ -102,6 +140,7 @@ export default function AssistantWindow() {
       if (unlistenToken) unlistenToken()
       if (unlistenReasoningToken) unlistenReasoningToken()
       if (unlistenMessageAdded) unlistenMessageAdded()
+      if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current)
     }
   }, [])
 
@@ -169,12 +208,17 @@ export default function AssistantWindow() {
   const handleSend = async () => {
     if (!inputText.trim() || isStreaming) return
 
+    resetInactivityTimer()
+
     let targetSessionId = activeSession?.id
-    if (!targetSessionId) {
+    if (!targetSessionId || requiresNewSession) {
       try {
-        const session: Session = await invoke('create_assistant_session', { title: 'Assistant Chat' })
+        const session: Session = await invoke('create_assistant_session', { 
+          title: `Assistant ${new Date().toLocaleString('zh-CN')}` 
+        })
         targetSessionId = session.id
         setActiveSession(session)
+        setRequiresNewSession(false)
       } catch (e) {
         console.error('Failed to create session:', e)
         return
@@ -204,10 +248,16 @@ export default function AssistantWindow() {
       setIsStreaming(false)
       setStreamingContent('')
       setStreamingReasoning('')
+      resetInactivityTimer()
     }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const nativeEvent = e.nativeEvent as KeyboardEvent & { isComposing?: boolean; keyCode?: number }
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) {
+      return
+    }
+
     // Tab 键切换模式
     if (e.key === 'Tab') {
       e.preventDefault()
@@ -217,6 +267,7 @@ export default function AssistantWindow() {
     
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
+      resetInactivityTimer()
       if (mode === 'chat') {
         handleSend()
       }
@@ -296,7 +347,14 @@ export default function AssistantWindow() {
       <div className="flex-1 overflow-y-auto px-6 py-2 space-y-7 scroll-smooth relative z-10">
         {mode === 'chat' ? (
           <>
-            {visibleMessages.map((msg, i) => (
+            {messages.length === 0 && (
+              <div className="text-center text-[#86868B] text-sm mt-16">
+                {requiresNewSession
+                  ? '已空闲 30 分钟，聊天页面已自动清空。继续输入会自动创建新会话。'
+                  : '和 Stella 说话，直接管理你的任务'}
+              </div>
+            )}
+            {messages.map((msg, i) => (
           <div key={msg.id || i} className="flex flex-col gap-2">
             {msg.role === 'user' ? (
               <div className="self-end max-w-full bg-[#3A3A3C] rounded-[20px] rounded-tr-[6px] px-5 py-3.5 text-[14.5px] leading-[1.6] text-[#F5F5F7]">
@@ -327,7 +385,14 @@ export default function AssistantWindow() {
                 </div>
                 <div className="text-[13.5px] leading-relaxed text-[#A1A1A6] whitespace-pre-wrap">{msg.content}</div>
               </div>
-            ) : null}
+            ) : msg.role === 'tool_call' ? (
+              <AssistantToolCallMessage text={msg.content} />
+            ) : msg.role === 'tool_result' ? null
+              : msg.role === 'meta_skill' ? (
+                <AssistantMetaMessage text={msg.content} />
+              ) : (
+                <AssistantMetaMessage text={`${msg.role}: ${msg.content}`} />
+              )}
           </div>
         ))}
 
@@ -397,10 +462,9 @@ export default function AssistantWindow() {
                 className="bg-white/[0.06] hover:bg-white/[0.1] rounded-[20px] p-4 cursor-pointer transition-colors"
               >
                 <h3 className="text-[15px] font-medium text-white mb-2">{result.note.title}</h3>
-                <div 
-                  className="text-[13px] text-[#A1A1A6] leading-relaxed mb-3"
-                  dangerouslySetInnerHTML={{ __html: result.snippet }}
-                />
+                <div className="text-[13px] text-[#A1A1A6] leading-relaxed mb-3 prose prose-sm prose-invert max-w-none prose-p:mb-2 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-pre:bg-[#1C1C1E] prose-pre:border-none prose-code:text-[#E5E5EA] [&_mark]:bg-yellow-200 [&_mark]:text-black [&_mark]:px-1 [&_mark]:rounded">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{result.snippet}</ReactMarkdown>
+                </div>
                 <div className="flex items-center gap-2 text-[11px] text-[#86868B]">
                   {result.note.tags && result.note.tags.map((tag, idx) => (
                     <span key={idx} className="px-2 py-0.5 bg-white/5 rounded">#{tag}</span>
@@ -430,7 +494,12 @@ export default function AssistantWindow() {
             placeholder={mode === 'chat' ? 'Ask Stella...' : '搜索知识库...'}
             rows={1}
             style={{ minHeight: '26px', maxHeight: '140px' }}
-            className="w-full bg-transparent resize-none outline-none py-1.5 text-[14.5px] leading-[1.6] text-white placeholder-[#86868B] font-normal"
+            className="w-full bg-transparent resize-none outline-none py-1.5 text-[14.5px] leading-[1.6] text-white placeholder-[#86868B] font-normal overflow-hidden"
+            onInput={(e) => {
+              const target = e.target as HTMLTextAreaElement
+              target.style.height = 'auto'
+              target.style.height = `${Math.min(target.scrollHeight, 140)}px`
+            }}
           />
           {mode === 'chat' && (
             isStreaming ? (

@@ -611,6 +611,98 @@ fn get_tool_definition(tool_name: &str) -> Option<ToolDefinition> {
                 }),
             },
         }),
+        "webfetch" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "webfetch".to_string(),
+                description: "从指定 URL 获取网页内容".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "url": { "type": "string", "description": "完整的 URL 地址" },
+                        "format": { "type": "string", "description": "返回格式：html、text、markdown（默认 markdown）", "enum": ["html", "text", "markdown"] }
+                    },
+                    "required": ["url"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "bocha_search" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "bocha_search".to_string(),
+                description: "使用博查 AI 搜索引擎从全网搜索网页、图片信息".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "搜索关键词或问题" },
+                        "count": { "type": "number", "description": "返回结果数量，1-50，默认 10" },
+                        "summary": { "type": "boolean", "description": "是否显示文本摘要，默认 true" },
+                        "freshness": { "type": "string", "description": "时间范围：noLimit（默认）、oneDay、oneWeek、oneMonth、oneYear", "enum": ["noLimit", "oneDay", "oneWeek", "oneMonth", "oneYear"] }
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "get_current_page_context" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "get_current_page_context".to_string(),
+                description: "获取用户当前正在查看的页面内容和数据，包括待办列表、会话、笔记、代码仓库统计等".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "alarm_create" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "alarm_create".to_string(),
+                description: "创建一个系统闹钟，到点后触发提醒通知".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "闹钟标题" },
+                        "trigger_at": { "type": "string", "description": "RFC3339 格式时间，例如 2026-03-17T20:30:00+08:00" },
+                        "minutes_from_now": { "type": "integer", "description": "多少分钟后触发。和 trigger_at 二选一" },
+                        "note": { "type": "string", "description": "提醒备注，可选" }
+                    },
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "alarm_list" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "alarm_list".to_string(),
+                description: "列出闹钟，可按状态过滤".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "status": { "type": "string", "enum": ["pending", "triggered", "cancelled"] }
+                    },
+                    "additionalProperties": false
+                }),
+            },
+        }),
+        "alarm_cancel" => Some(ToolDefinition {
+            kind: "function".to_string(),
+            function: ToolFunctionDefinition {
+                name: "alarm_cancel".to_string(),
+                description: "取消尚未触发的闹钟".to_string(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "闹钟 ID" }
+                    },
+                    "required": ["id"],
+                    "additionalProperties": false
+                }),
+            },
+        }),
         _ => None,
     }
 }
@@ -1194,6 +1286,173 @@ async fn execute_tool_call(
                 "count": results.len(), 
                 "results": results 
             }))
+        }
+        "webfetch" => {
+            let url = arg_string(&args, "url").ok_or_else(|| "webfetch 缺少 url".to_string())?;
+            let format = arg_string(&args, "format").unwrap_or_else(|| "markdown".to_string());
+
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
+
+            let response = client.get(&url)
+                .send()
+                .await
+                .map_err(|e| format!("请求失败: {}", e))?;
+
+            if !response.status().is_success() {
+                return Err(format!("HTTP 错误: {}", response.status()));
+            }
+
+            let content = response.text().await
+                .map_err(|e| format!("读取响应失败: {}", e))?;
+
+            let result = match format.as_str() {
+                "html" => content,
+                "text" => {
+                    // Simple HTML tag removal
+                    let re = regex::Regex::new(r"<[^>]*>").unwrap();
+                    re.replace_all(&content, "").to_string()
+                }
+                "markdown" | _ => {
+                    // For markdown, we'll just strip HTML tags for now
+                    // A full HTML-to-Markdown converter would be better
+                    let re = regex::Regex::new(r"<[^>]*>").unwrap();
+                    re.replace_all(&content, "").to_string()
+                }
+            };
+
+            Ok(json!({
+                "ok": true,
+                "url": url,
+                "format": format,
+                "content": result
+            }))
+        }
+        "bocha_search" => {
+            let query = arg_string(&args, "query").ok_or_else(|| "bocha_search 缺少 query".to_string())?;
+            let count = args.get("count")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as i64)
+                .unwrap_or(10);
+            let summary = args.get("summary")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let freshness = arg_string(&args, "freshness").unwrap_or_else(|| "noLimit".to_string());
+
+            let bocha_api_key = {
+                let db = state.db.lock().unwrap();
+                let config = db.get_config().map_err(|e| e.to_string())?;
+                config.and_then(|c| c.bocha_api_key)
+                    .ok_or_else(|| "Bocha API Key 未配置，请在设置中填写".to_string())?
+            };
+
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
+
+            let request_body = json!({
+                "query": query,
+                "count": count,
+                "summary": summary,
+                "freshness": freshness
+            });
+
+            let response = client.post("https://api.bocha.cn/v1/web-search")
+                .header("Authorization", format!("Bearer {}", bocha_api_key))
+                .header("Content-Type", "application/json")
+                .json(&request_body)
+                .send()
+                .await
+                .map_err(|e| format!("Bocha API 请求失败: {}", e))?;
+
+            let status = response.status();
+            if !status.is_success() {
+                let err_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
+                return Err(format!("Bocha API 错误 ({}): {}", status, err_text));
+            }
+
+            let result: Value = response.json().await
+                .map_err(|e| format!("解析 Bocha 响应失败: {}", e))?;
+
+            Ok(json!({
+                "ok": true,
+                "query": query,
+                "data": result
+            }))
+        }
+        "get_current_page_context" => {
+            let context = crate::commands::page_context::build_page_context(state.inner())
+                .await
+                .map_err(|e| format!("获取页面上下文失败: {}", e))?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "view": context.view,
+                "label": context.label,
+                "data": context.data
+            }))
+        }
+        "alarm_create" => {
+            let title = arg_string(&args, "title").ok_or_else(|| "alarm_create 缺少 title".to_string())?;
+            let trigger_at = if let Some(trigger_at) = arg_string(&args, "trigger_at") {
+                trigger_at
+            } else if let Some(minutes) = args.get("minutes_from_now").and_then(|v| v.as_i64()) {
+                if minutes <= 0 {
+                    return Err("minutes_from_now 必须大于 0".to_string());
+                }
+                (chrono::Utc::now() + chrono::Duration::minutes(minutes)).to_rfc3339()
+            } else {
+                return Err("alarm_create 需要 trigger_at 或 minutes_from_now".to_string());
+            };
+            let note = arg_string(&args, "note");
+
+            let pending_ids = {
+                let db = state.db.lock().unwrap();
+                db.list_alarms(Some("pending"))
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .map(|alarm| alarm.id)
+                    .collect::<Vec<_>>()
+            };
+
+            for id in pending_ids {
+                {
+                    let db = state.db.lock().unwrap();
+                    db.cancel_alarm(&id).map_err(|e| e.to_string())?;
+                }
+                crate::alarm::cancel_alarm_task(state.inner(), &id);
+            }
+
+            let alarm = {
+                let db = state.db.lock().unwrap();
+                let id = Uuid::new_v4().to_string();
+                db.create_alarm(&id, &title, &trigger_at, note.as_deref())
+                    .map_err(|e| e.to_string())?
+            };
+
+            crate::alarm::schedule_alarm(app.clone(), state.inner(), alarm.clone())?;
+            let _ = app.emit("alarm-changed", json!({ "action": "created", "id": alarm.id.clone() }));
+            Ok(json!({ "ok": true, "alarm": alarm }))
+        }
+        "alarm_list" => {
+            let status = arg_string(&args, "status");
+            let alarms = {
+                let db = state.db.lock().unwrap();
+                db.list_alarms(status.as_deref()).map_err(|e| e.to_string())?
+            };
+            Ok(json!({ "ok": true, "count": alarms.len(), "alarms": alarms }))
+        }
+        "alarm_cancel" => {
+            let id = arg_string(&args, "id").ok_or_else(|| "alarm_cancel 缺少 id".to_string())?;
+            {
+                let db = state.db.lock().unwrap();
+                db.cancel_alarm(&id).map_err(|e| e.to_string())?;
+            }
+            crate::alarm::cancel_alarm_task(state.inner(), &id);
+            let _ = app.emit("alarm-changed", json!({ "action": "cancelled", "id": id }));
+            Ok(json!({ "ok": true }))
         }
         _ => Err(format!("未知工具: {}", name)),
     }

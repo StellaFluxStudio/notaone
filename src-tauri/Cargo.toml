@@ -13,6 +13,7 @@ tauri = { version = "2.0", features = ["macos-private-api"] }
 tauri-plugin-shell = "2.0"
 tauri-plugin-global-shortcut = "2.3"
 tauri-plugin-dialog = "2.0"
+tauri-plugin-notification = "2.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
@@ -27,6 +28,7 @@ tokio-util = { version = "0.7", features = ["io"] }
 tokio-cron-scheduler = "0.13"
 base64 = "0.22"
 window-vibrancy = "0.7.1"
+regex = "1"
 # 暂时注释掉 pi_agent_rust，先用简单的 HTTP 实现
 # pi_agent_rust = { path = "/tmp/pi_agent_rust" }
 

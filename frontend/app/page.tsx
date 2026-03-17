@@ -2,9 +2,10 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock, GitBranch, BookOpen, Square } from 'lucide-react'
+import { Box, Command, LayoutGrid, MessagesSquare, Plus, Settings, Sparkles, Wrench, PanelRightClose, PanelRightOpen, User, Clock, GitBranch, BookOpen, Square, TimerReset } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification'
 
 import { Message, Session, AppView } from './types'
 import { NavItem } from './components/ui/NavItem'
@@ -18,6 +19,7 @@ import { ProfilePanel } from './components/ProfilePanel'
 import { CronPanel } from './components/CronPanel'
 import { GiteaPanel } from './components/GiteaPanel'
 import { NotesPanel } from './components/NotesPanel'
+import { PomodoroPanel } from './components/PomodoroPanel'
 
 export default function AppLayout() {
   const INACTIVITY_MS = 30 * 60 * 1000
@@ -97,6 +99,7 @@ export default function AppLayout() {
     let unlistenChunk: null | (() => void) = null
     let unlistenReasoning: null | (() => void) = null
     let unlistenMessageAdded: null | (() => void) = null
+    let unlistenAlarmTriggered: null | (() => void) = null
 
     listen<{ content: string; session_id: string }>('stream-chunk', event => {
       if (event.payload.session_id === currentSessionIdRef.current) {
@@ -133,10 +136,31 @@ export default function AppLayout() {
       unlistenMessageAdded = fn
     })
 
+    listen<{ title: string; note?: string | null }>('alarm-triggered', async event => {
+      try {
+        let permissionGranted = await isPermissionGranted()
+        if (!permissionGranted) {
+          const permission = await requestPermission()
+          permissionGranted = permission === 'granted'
+        }
+        if (permissionGranted) {
+          await sendNotification({
+            title: event.payload.title || '闹钟提醒',
+            body: event.payload.note || '你设置的提醒时间到了。',
+          })
+        }
+      } catch (error) {
+        console.error('Alarm notification failed:', error)
+      }
+    }).then(fn => {
+      unlistenAlarmTriggered = fn
+    })
+
     return () => {
       if (unlistenChunk) unlistenChunk()
       if (unlistenReasoning) unlistenReasoning()
       if (unlistenMessageAdded) unlistenMessageAdded()
+      if (unlistenAlarmTriggered) unlistenAlarmTriggered()
       if (inactivityTimerRef.current) window.clearTimeout(inactivityTimerRef.current)
     }
   }, [initSession, resetInactivityTimer])
@@ -210,13 +234,36 @@ export default function AppLayout() {
     }
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const nativeEvent = e.nativeEvent as KeyboardEvent & { isComposing?: boolean; keyCode?: number }
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) {
+      return
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       resetInactivityTimer()
       handleSend()
     }
   }
+
+  const handleSetActiveView = useCallback(async (view: AppView) => {
+    setActiveView(view)
+    try {
+      // Clear data first, each panel will push its own data when loaded
+      await invoke('set_active_view', { view, data: null })
+    } catch (e) {
+      console.error('set_active_view failed:', e)
+    }
+  }, [])
+
+  const handlePageData = useCallback(async (view: AppView, data: unknown) => {
+    try {
+      await invoke('set_active_view', { view, data })
+    } catch (e) {
+      console.error('set_active_view with data failed:', e)
+    }
+  }, [])
 
   const handleStop = () => {
     if (abortController) {
@@ -237,17 +284,18 @@ export default function AppLayout() {
       <div className="absolute top-0 right-0 w-[40vw] h-[40vh] bg-white opacity-50 blur-[100px] pointer-events-none" />
 
       {/* Left nav */}
-      <nav className="w-[80px] h-full flex flex-col items-center py-10 border-r border-[#E8E8ED] bg-[#F5F5F7]/80 backdrop-blur-md z-10">
-        <div className="flex flex-col gap-8 w-full items-center flex-1">
-          <NavItem active={activeView === 'home'}     icon={<LayoutGrid size={22} />} onClick={() => setActiveView('home')} />
-          <NavItem active={activeView === 'profile'}  icon={<User size={22} />}       onClick={() => setActiveView('profile')} />
-          <NavItem active={activeView === 'skills'}   icon={<Wrench size={22} />}     onClick={() => setActiveView('skills')} />
-          <NavItem active={activeView === 'todos'}    icon={<Box size={22} />}         onClick={() => setActiveView('todos')} />
-          <NavItem active={activeView === 'notes'}    icon={<BookOpen size={22} />}   onClick={() => setActiveView('notes')} />
-          <NavItem active={activeView === 'sessions'} icon={<MessagesSquare size={22} />} onClick={() => setActiveView('sessions')} />
-          <NavItem active={activeView === 'gitea'}    icon={<GitBranch size={22} />}  onClick={() => setActiveView('gitea')} />
-          <NavItem active={activeView === 'cron'}     icon={<Clock size={22} />}      onClick={() => setActiveView('cron')} />
-          <NavItem active={activeView === 'settings'} icon={<Settings size={22} />}   onClick={() => setActiveView('settings')} />
+      <nav className="w-[80px] h-full py-10 border-r border-[#E8E8ED] bg-[#F5F5F7]/80 backdrop-blur-md z-10 overflow-y-auto scrollbar-hide flex-shrink-0">
+        <div className="flex flex-col gap-8 w-full items-center min-h-max pb-10">
+          <NavItem active={activeView === 'home'}     icon={<LayoutGrid size={22} />} onClick={() => handleSetActiveView('home')} />
+          <NavItem active={activeView === 'profile'}  icon={<User size={22} />}       onClick={() => handleSetActiveView('profile')} />
+          <NavItem active={activeView === 'skills'}   icon={<Wrench size={22} />}     onClick={() => handleSetActiveView('skills')} />
+          <NavItem active={activeView === 'todos'}    icon={<Box size={22} />}         onClick={() => handleSetActiveView('todos')} />
+          <NavItem active={activeView === 'notes'}    icon={<BookOpen size={22} />}   onClick={() => handleSetActiveView('notes')} />
+          <NavItem active={activeView === 'sessions'} icon={<MessagesSquare size={22} />} onClick={() => handleSetActiveView('sessions')} />
+          <NavItem active={activeView === 'gitea'}    icon={<GitBranch size={22} />}  onClick={() => handleSetActiveView('gitea')} />
+          <NavItem active={activeView === 'pomodoro'} icon={<TimerReset size={22} />} onClick={() => handleSetActiveView('pomodoro')} />
+          <NavItem active={activeView === 'cron'}     icon={<Clock size={22} />}      onClick={() => handleSetActiveView('cron')} />
+          <NavItem active={activeView === 'settings'} icon={<Settings size={22} />}   onClick={() => handleSetActiveView('settings')} />
         </div>
       </nav>
 
@@ -271,10 +319,10 @@ export default function AppLayout() {
           transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
           className="mt-6"
         >
-          {activeView === 'home'     && <HomePanel onOpenTodos={() => setActiveView('todos')} isChatOpen={isChatOpen} />}
+          {activeView === 'home'     && <HomePanel onOpenTodos={() => handleSetActiveView('todos')} isChatOpen={isChatOpen} onDataReady={(d) => handlePageData('home', d)} />}
           {activeView === 'profile'  && <ProfilePanel />}
-          {activeView === 'todos'    && <TodosPanel />}
-          {activeView === 'notes'    && <NotesPanel />}
+          {activeView === 'todos'    && <TodosPanel onDataReady={(d) => handlePageData('todos', d)} />}
+          {activeView === 'notes'    && <NotesPanel onDataReady={(d) => handlePageData('notes', d)} />}
           {activeView === 'sessions' && (
             <SessionsPanel
               currentSessionId={currentSessionId}
@@ -282,7 +330,8 @@ export default function AppLayout() {
             />
           )}
           {activeView === 'skills'   && <SkillsPanel />}
-          {activeView === 'gitea'    && <GiteaPanel />}
+          {activeView === 'gitea'    && <GiteaPanel onDataReady={(d) => handlePageData('gitea', d)} />}
+          {activeView === 'pomodoro' && <PomodoroPanel onDataReady={(d) => handlePageData('pomodoro', d)} />}
           {activeView === 'cron'     && <CronPanel />}
           {activeView === 'settings' && <SettingsPanel />}
         </motion.div>
@@ -378,14 +427,20 @@ export default function AppLayout() {
           {/* Input */}
           <div className="p-4 pt-0">
             <div className="w-full bg-white border border-[#E8E8ED] rounded-full px-5 py-3 shadow-[0_2px_8px_rgba(0,0,0,0.02)] flex items-center gap-2">
-              <input
-                type="text"
+              <textarea
                 value={input}
                 onChange={e => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="Ask Stella..."
                 disabled={loading}
-                className="w-full bg-transparent outline-none text-sm placeholder-[#86868B]"
+                rows={1}
+                className="w-full bg-transparent outline-none text-sm placeholder-[#86868B] resize-none overflow-hidden"
+                style={{ minHeight: '20px', maxHeight: '120px' }}
+                onInput={(e) => {
+                  const target = e.target as HTMLTextAreaElement
+                  target.style.height = 'auto'
+                  target.style.height = `${Math.min(target.scrollHeight, 120)}px`
+                }}
               />
               {(loading || isStreaming) ? (
                 <button

@@ -137,16 +137,29 @@ pub fn setup_assistant<R: Runtime>(
         })
         .build();
 
-    app.plugin(handler)
-        .map_err(|e| format!("初始化全局快捷键插件失败: {}", e))?;
+    // Try to register plugin, but don't fail if it errors
+    if let Err(e) = app.plugin(handler) {
+        eprintln!(
+            "Warning: Failed to initialize global shortcut plugin: {}",
+            e
+        );
+        return Ok(()); // Return Ok to not block app startup
+    }
 
     let shortcut = {
         let db = state.db.lock().unwrap();
-        db.get_assistant_shortcut().map_err(|e| e.to_string())?
+        db.get_assistant_shortcut()
+            .unwrap_or_else(|_| "CommandOrControl+Shift+Space".to_string())
     };
 
-    register_assistant_shortcut(app, &shortcut)?;
-    ensure_assistant_window(app)?;
+    // Try to register shortcut, but don't fail if it errors
+    if let Err(e) = register_assistant_shortcut(app, &shortcut) {
+        eprintln!("Warning: Failed to register assistant shortcut: {}", e);
+    }
+
+    // Don't create window at startup - it will be created on first use
+    // ensure_assistant_window(app)?;
+
     Ok(())
 }
 
