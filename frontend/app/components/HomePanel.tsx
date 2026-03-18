@@ -12,6 +12,13 @@ export function HomePanel({ onOpenTodos, isChatOpen, onDataReady }: { onOpenTodo
   const [giteaStats, setGiteaStats] = useState<GiteaStats | null>(null)
   const [wakapiError, setWakapiError] = useState<string>('')
 
+  const getGreeting = () => {
+    const hour = new Date().getHours()
+    if (hour < 12) return 'Good morning.'
+    if (hour < 18) return 'Good afternoon.'
+    return 'Good evening.'
+  }
+
   useEffect(() => {
     const loadData = async () => {
       try {
@@ -110,7 +117,7 @@ export function HomePanel({ onOpenTodos, isChatOpen, onDataReady }: { onOpenTodo
           <p className="text-[#86868B] font-medium text-sm tracking-widest uppercase mb-2">
             {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
           </p>
-          <h1 className="text-5xl md:text-6xl font-serif font-medium tracking-tight text-[#1D1D1F]">Good morning.</h1>
+          <h1 className="text-5xl md:text-6xl font-serif font-medium tracking-tight text-[#1D1D1F]">{getGreeting()}</h1>
         </div>
       </motion.header>
 

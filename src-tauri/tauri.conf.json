@@ -18,7 +18,10 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.png"
-    ]
+    ],
+    "macOS": {
+      "signingIdentity": "Apple Development: langmoto@outlook.com (NSK727SV53)"
+    }
   },
   "app": {
     "windows": [

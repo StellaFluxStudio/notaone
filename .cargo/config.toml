@@ -1,0 +1,20 @@
+[target.x86_64-pc-windows-msvc]
+linker = "/opt/homebrew/opt/lld/bin/lld-link"
+rustflags = [
+  "-Clinker-flavor=lld-link",
+  "-Lnative=/Users/kirinau/Library/Caches/cargo-xwin/xwin/crt/lib/x86_64",
+  "-Lnative=/Users/kirinau/Library/Caches/cargo-xwin/xwin/sdk/lib/um/x86_64",
+  "-Lnative=/Users/kirinau/Library/Caches/cargo-xwin/xwin/sdk/lib/ucrt/x86_64",
+]
+
+[target.x86_64-pc-windows-msvc.cc]
+linker = "clang-cl"
+
+[target.x86_64-pc-windows-msvc.cxx]
+linker = "clang-cl"
+
+[env]
+CC_x86_64_pc_windows_msvc = "clang-cl"
+CXX_x86_64_pc_windows_msvc = "clang-cl"
+AR_x86_64_pc_windows_msvc = "llvm-lib"
+CFLAGS_x86_64_pc_windows_msvc = "--target=x86_64-pc-windows-msvc -Wno-unused-command-line-argument -fuse-ld=lld-link /imsvc /Users/kirinau/Library/Caches/cargo-xwin/xwin/crt/include /imsvc /Users/kirinau/Library/Caches/cargo-xwin/xwin/sdk/include/ucrt /imsvc /Users/kirinau/Library/Caches/cargo-xwin/xwin/sdk/include/um /imsvc /Users/kirinau/Library/Caches/cargo-xwin/xwin/sdk/include/shared /imsvc /Users/kirinau/Library/Caches/cargo-xwin/xwin/sdk/include/winrt"

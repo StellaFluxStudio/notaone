@@ -350,7 +350,7 @@ export function SettingsPanel() {
           label="Wakapi API Key"
           value={wakapiApiKey}
           onChange={setWakapiApiKey}
-          placeholder="32d71971-91b9-4857-967b-2c578ff3f3cc"
+          placeholder="输入你的 Wakapi API Key"
           type="password"
         />
 
@@ -434,7 +434,7 @@ export function SettingsPanel() {
               label="Gitea Token"
               value={giteaToken}
               onChange={setGiteaToken}
-              placeholder="7857602b4c194508b65baa5072dbe2932f6d409a"
+              placeholder="输入你的 Gitea Token"
               type="password"
             />
           </>
@@ -446,7 +446,7 @@ export function SettingsPanel() {
             label="GitHub Token"
             value={githubToken}
             onChange={setGithubToken}
-            placeholder="github_pat_xxxxxxxxxxxxxxxxxxxx"
+            placeholder="输入你的 GitHub Token"
             type="password"
           />
         )}
@@ -465,7 +465,7 @@ export function SettingsPanel() {
               label="GitLab Token"
               value={gitlabToken}
               onChange={setGitlabToken}
-              placeholder="glpat-xxxxxxxxxxxxxxxxxxxx"
+              placeholder="输入你的 GitLab Token"
               type="password"
             />
           </>
@@ -530,7 +530,7 @@ export function SettingsPanel() {
           label="Bocha API Key"
           value={bochaApiKey}
           onChange={setBochaApiKey}
-          placeholder="sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          placeholder="输入你的 Bocha API Key"
           type="password"
         />
 
@@ -559,6 +559,18 @@ export function SettingsPanel() {
         >
           {loading ? '保存中...' : '保存 Bocha'}
         </button>
+      </div>
+
+      {/* Footer Branding */}
+      <div className="flex items-center justify-center pt-16 pb-24 gap-4 opacity-30 hover:opacity-100 transition-opacity duration-500">
+        <img 
+          src="/assets/logo.png" 
+          alt="Logo" 
+          className="w-10 h-10 object-contain" 
+        />
+        <p className="text-[14px] font-medium tracking-widest text-black">
+          MADE BY STELLAFLUX
+        </p>
       </div>
     </div>
   )
